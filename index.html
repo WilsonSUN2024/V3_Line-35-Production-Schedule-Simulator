@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Line 35 Production Planning</title>
+<title>Line 35 Production Scheduling</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f2f0ef;color:#181a1e;font:16px/1.5 system-ui,sans-serif}
@@ -12,6 +12,11 @@ nav,main{max-width:1360px;margin:auto;padding:0 28px}
 nav{min-height:69px;display:flex;align-items:center;justify-content:space-between;gap:16px}
 nav strong{font-size:1.35rem}
 nav div{display:flex;align-items:center;gap:20px}
+[hidden]{display:none!important}
+.welcome-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
+.welcome-card h1{margin-bottom:22px}
+.welcome-card h2{margin:14px 0 2px}
+.welcome-card .start-row{display:flex;justify-content:flex-end;margin-top:20px}
 main{padding-top:24px;padding-bottom:48px}
 h1{font-size:clamp(1.8rem,4vw,2.35rem);line-height:1.15;margin:4px 0 8px}
 h2{font-size:1.3rem;margin:0 0 10px}
@@ -52,14 +57,32 @@ dialog::backdrop{background:#181a1e55}
 </style>
 </head>
 <body>
-<header><nav><strong>Line 35 Production Planning</strong><div><button id="instructions" class="link" type="button">Instructions</button><span>Episode 1 of 4</span></div></nav></header>
-<main>
+<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><span>Episode 1 of 4</span></div></nav></header>
+<main id="welcome">
+  <article class="card welcome-card" aria-labelledby="welcome-title">
+    <h1 id="welcome-title">Welcome to Line 35</h1>
+    <h2>Your Role</h2>
+    <p>You are the production manager for Line 35.</p>
+    <h2>Your Goal</h2>
+    <p>Make sure all products for each customer order are available by its production due date.</p>
+    <h2>Your Task</h2>
+    <p>Each day, choose which products to make, how much of each to make, and which to produce first, second, and so on. Use <strong>Information Request</strong> if you need more information to make your decision.</p>
+    <h2>The Experiment</h2>
+    <p>You will complete four episodes. Each runs from Monday through Friday.</p>
+    <h2>Your Results</h2>
+    <p>At the end of each episode, you will see how many customer orders were ready by their production due dates.</p>
+    <p>For an overview of how Line 35 operates, select <button class="link" id="explore" type="button">Explore Line 35</button>.</p>
+    <output id="explore-status" role="status"></output>
+    <div class="start-row"><button class="primary" id="start-episode" type="button">Start Episode 1</button></div>
+  </article>
+</main>
+<main id="scheduling" hidden>
   <div class="day-context">
     <ol class="week-progress" aria-label="Weekly progress">
       <li aria-current="step">Mon</li><li>Tue</li><li>Wed</li><li>Thu</li><li>Fri</li>
     </ol>
   </div>
-  <h1>Plan today’s production</h1>
+  <h1 id="schedule-title" tabindex="-1">Plan today’s production</h1>
   <p>Choose the products, quantities, and production sequence for today.</p>
   <div class="workspace">
     <section class="card request" aria-labelledby="request-title">
@@ -153,6 +176,15 @@ byId('request-form').addEventListener('submit', event => {
   }
 });
 byId('instructions').addEventListener('click', () => byId('help').showModal());
+byId('explore').addEventListener('click', () => {
+  byId('explore-status').textContent = 'The Line 35 overview is coming soon.';
+});
+byId('start-episode').addEventListener('click', () => {
+  byId('welcome').hidden = true;
+  byId('scheduling').hidden = false;
+  byId('schedule-navigation').hidden = false;
+  byId('schedule-title').focus();
+});
 </script>
 </body>
 </html>
