@@ -15,7 +15,7 @@ nav div{display:flex;align-items:center;gap:20px}
 [hidden]{display:none!important}
 .welcome-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
 .welcome-card h1{margin-bottom:22px}
-.welcome-card h2{margin:14px 0 2px}
+.intro-content h2{margin:14px 0 2px}
 .welcome-card .start-row{display:flex;justify-content:flex-end;margin-top:20px}
 main{padding-top:24px;padding-bottom:48px}
 h1{font-size:clamp(1.8rem,4vw,2.35rem);line-height:1.15;margin:4px 0 8px}
@@ -51,7 +51,7 @@ th{background:#eeeff1}
 .actions{justify-content:space-between;border-top:1px solid #dedfe2;padding-top:12px;margin-top:auto}
 #add{align-self:flex-start;margin:12px 0 20px}
 output:not(:empty){display:block;margin-top:8px}
-dialog{max-width:480px;border:1px solid #c9cbd0;border-radius:9px;padding:24px}
+dialog{width:min(860px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #c9cbd0;border-radius:9px;padding:24px}
 dialog::backdrop{background:#181a1e55}
 @media(max-width:760px){nav,main{padding-left:16px;padding-right:16px}.workspace{grid-template-columns:1fr}nav{flex-wrap:wrap;padding-top:10px;padding-bottom:10px}nav div{gap:12px}}
 </style>
@@ -61,18 +61,20 @@ dialog::backdrop{background:#181a1e55}
 <main id="welcome">
   <article class="card welcome-card" aria-labelledby="welcome-title">
     <h1 id="welcome-title">Welcome to Line 35</h1>
-    <h2>Your Role</h2>
-    <p>You are the production manager for Line 35.</p>
-    <h2>Your Goal</h2>
-    <p>Make sure all products for each customer order are available by its production due date.</p>
-    <h2>Your Task</h2>
-    <p>Each day, choose which products to make, how much of each to make, and which to produce first, second, and so on. Use <strong>Information Request</strong> if you need more information to make your decision.</p>
-    <h2>The Experiment</h2>
-    <p>You will complete four episodes. Each runs from Monday through Friday.</p>
-    <h2>Your Results</h2>
-    <p>At the end of each episode, you will see how many customer orders were ready by their production due dates and how much profit you earned.</p>
-    <p>For an overview of how Line 35 operates, select <button class="link" id="explore" type="button">Explore Line 35</button>.</p>
-    <output id="explore-status" role="status"></output>
+    <div class="intro-content" id="welcome-content">
+      <h2>Your Role</h2>
+      <p>You are the production manager for Line 35.</p>
+      <h2>Your Goal</h2>
+      <p>Make sure all products for each customer order are available by its production due date.</p>
+      <h2>Your Task</h2>
+      <p>Each day, choose which products to make, how much of each to make, and which to produce first, second, and so on. Use <strong>Information Request</strong> if you need more information to make your decision.</p>
+      <h2>The Experiment</h2>
+      <p>You will complete four episodes. Each runs from Monday through Friday.</p>
+      <h2>Your Results</h2>
+      <p>At the end of each episode, you will see how many customer orders were ready by their production due dates and how much profit you earned.</p>
+      <p>For an overview of how Line 35 operates, select <button class="link" data-explore type="button">Explore Line 35</button>.</p>
+      <output data-explore-status role="status"></output>
+    </div>
     <div class="start-row"><button class="primary" id="start-episode" type="button">Start Episode 1</button></div>
   </article>
 </main>
@@ -116,7 +118,7 @@ dialog::backdrop{background:#181a1e55}
 </main>
 <dialog id="help" aria-labelledby="help-title">
   <h2 id="help-title">Instructions</h2>
-  <p>You are the production manager for Line 35. Plan what to produce today, how much to make, and in what sequence.</p>
+  <div class="intro-content" id="help-content"></div>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 <template id="plan-row">
@@ -175,10 +177,15 @@ byId('request-form').addEventListener('submit', event => {
     byId('request-status').textContent = 'Information responses are not connected in this interface preview.';
   }
 });
+const welcomeContent = byId('welcome-content');
+const helpContent = byId('help-content');
+helpContent.replaceChildren(...Array.from(welcomeContent.children, element => element.cloneNode(true)));
 byId('instructions').addEventListener('click', () => byId('help').showModal());
-byId('explore').addEventListener('click', () => {
-  byId('explore-status').textContent = 'The Line 35 overview is coming soon.';
-});
+for (const content of [welcomeContent, helpContent]) {
+  content.querySelector('[data-explore]').addEventListener('click', () => {
+    content.querySelector('[data-explore-status]').textContent = 'The Line 35 overview is coming soon.';
+  });
+}
 byId('start-episode').addEventListener('click', () => {
   byId('welcome').hidden = true;
   byId('scheduling').hidden = false;
