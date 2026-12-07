@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Line 35 Production Planning</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f0ef;color:#181a1e;font:16px/1.5 system-ui,sans-serif}
+header{background:#fff;border-bottom:1px solid #d4d2d2}
+nav,main{max-width:1360px;margin:auto;padding:0 28px}
+nav{min-height:69px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+nav strong{font-size:1.35rem}
+nav div{display:flex;align-items:center;gap:20px}
+main{padding-top:24px;padding-bottom:48px}
+h1{font-size:clamp(1.8rem,4vw,2.35rem);line-height:1.15;margin:4px 0 8px}
+h2{font-size:1.3rem;margin:0 0 10px}
+p{margin:0 0 12px}
+time,.muted,output{color:#50545a}
+.workspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:28px}
+.card{background:#fff;border:1px solid #c9cbd0;border-radius:9px;padding:17px;min-width:0}
+.request{grid-column:1/-1}
+.request form,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.request label{display:block;color:#50545a;margin-bottom:8px}
+.request input{flex:1;min-width:min(100%,220px);background:#f2f2f3;border-color:#e4e4e6}
+input,select,button{font:inherit;border:1px solid #aeb2ba;border-radius:5px;padding:7px 10px;color:inherit}
+input,select{width:100%;background:#fff;min-width:0}
+button{cursor:pointer;background:#f7f7f8;font-weight:600}
+button:disabled{cursor:default;color:#555;background:#f1f1f2;border-color:#ececef}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #235389;outline-offset:2px}
+.link{border:0;background:none;color:#123d75;text-decoration:underline;padding:0}
+.primary{background:#103668;color:white;border-color:#103668}
+.table-wrap{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{border:1px solid #d3d4d7;padding:8px;text-align:left;white-space:nowrap}
+th{background:#eeeff1}
+.numeric{text-align:right;font-variant-numeric:tabular-nums}
+.plan{display:flex;flex-direction:column;min-height:310px}
+.plan table{min-width:420px}
+.actions{justify-content:space-between;border-top:1px solid #dedfe2;padding-top:12px;margin-top:auto}
+#add{align-self:flex-start;margin:12px 0 20px}
+output:not(:empty){display:block;margin-top:8px}
+dialog{max-width:480px;border:1px solid #c9cbd0;border-radius:9px;padding:24px}
+dialog::backdrop{background:#181a1e55}
+@media(max-width:760px){nav,main{padding-left:16px;padding-right:16px}.workspace{grid-template-columns:1fr}nav{flex-wrap:wrap;padding-top:10px;padding-bottom:10px}nav div{gap:12px}}
+</style>
+</head>
+<body>
+<header><nav><strong>Line 35 Production Planning</strong><div><button id="instructions" class="link" type="button">Instructions</button><span>Episode 1 of 4</span></div></nav></header>
+<main>
+  <time datetime="2022-07-11">Monday, July 11</time>
+  <h1>Plan today’s production</h1>
+  <p>Choose the products, quantities, and production sequence for today.</p>
+  <div class="workspace">
+    <section class="card request" aria-labelledby="request-title">
+      <h2 id="request-title">Information Request</h2>
+      <label for="question">What information would you like to know?</label>
+      <form id="request-form"><input id="question" placeholder="Enter your question..." required><button id="request-button" disabled>Request information</button></form>
+      <output id="request-status" role="status"></output>
+    </section>
+    <section class="card" aria-labelledby="orders-title">
+      <h2 id="orders-title">Customer Orders</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Ship-out date</th></tr></thead>
+        <tbody><tr><td>CO001</td><td>D3510S4</td><td class="numeric">19,000</td><td>Jul 14</td></tr>
+        <tr><td>CO002</td><td>D3550GA10</td><td class="numeric">12,000</td><td>Jul 13</td></tr>
+        <tr><td>CO003</td><td>D3575GA10</td><td class="numeric">12,000</td><td>Jul 12</td></tr></tbody>
+      </table></div>
+    </section>
+    <form class="card plan" id="plan" aria-labelledby="plan-title">
+      <h2 id="plan-title">Today’s Production Plan</h2>
+      <p>Available time: 9 h</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th scope="col">Sequence</th><th scope="col">Product</th><th scope="col">Quantity (ft)</th><th scope="col">Planned time</th></tr></thead>
+        <tbody id="plan-rows"></tbody>
+      </table></div>
+      <button id="add" type="button">+ Add product</button>
+      <div class="actions"><span id="remaining" aria-live="polite">Remaining time: 9 h</span><button class="primary">Submit production plan</button></div>
+      <output id="plan-status" role="status"></output>
+    </form>
+  </div>
+</main>
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">Instructions</h2>
+  <p>You are the production manager for Line 35. Plan what to produce today, how much to make, and in what sequence.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<template id="plan-row">
+  <tr><td class="sequence"></td><td><select required><option value="">Select product</option><option>D3510S4</option><option>D3550GA10</option><option>D3575GA10</option><option>D3550AL10</option><option>D3515GA</option><option>D3510GA</option></select></td>
+  <td><input required type="number" min="1" step="1"></td><td class="planned-time">—</td></tr>
+</template>
+<script>
+const byId = id => document.getElementById(id);
+const rates = {D3510S4:3300,D3550GA10:3400,D3575GA10:3000,D3550AL10:2500,D3515GA:7200,D3510GA:7100};
+const rows = byId('plan-rows');
+const format = new Intl.NumberFormat('en', {maximumFractionDigits:2});
+function remainingHours() {
+  let hours = 0;
+  for (const row of rows.rows) {
+    const rate = rates[row.querySelector('select').value];
+    const quantity = row.querySelector('input').valueAsNumber;
+    const valid = rate && Number.isSafeInteger(quantity) && quantity > 0;
+    const duration = valid ? quantity / rate : 0;
+    hours += duration;
+    row.querySelector('.planned-time').textContent = valid ? format.format(duration) + ' h' : '—';
+  }
+  const remaining = 9 - hours;
+  byId('remaining').textContent = remaining < -1e-9
+    ? 'Over available time by ' + format.format(-remaining) + ' h'
+    : 'Remaining time: ' + format.format(Math.max(0, remaining)) + ' h';
+  return remaining;
+}
+function addRow() {
+  const row = byId('plan-row').content.firstElementChild.cloneNode(true);
+  const sequence = rows.rows.length + 1;
+  row.querySelector('.sequence').textContent = sequence;
+  row.querySelector('select').setAttribute('aria-label', 'Product for row ' + sequence);
+  row.querySelector('input').setAttribute('aria-label', 'Quantity in feet for row ' + sequence);
+  rows.append(row);
+  return row;
+}
+addRow();
+byId('add').addEventListener('click', () => addRow().querySelector('select').focus());
+byId('plan').addEventListener('input', () => {
+  remainingHours();
+  byId('plan-status').textContent = '';
+});
+byId('plan').addEventListener('submit', event => {
+  event.preventDefault();
+  byId('plan-status').textContent = remainingHours() < -1e-9
+    ? 'This plan exceeds today’s available production time.'
+    : 'Plan checked. Submission is simulated in this interface preview.';
+});
+byId('question').addEventListener('input', event => {
+  byId('request-button').disabled = !event.target.value.trim();
+  byId('request-status').textContent = '';
+});
+byId('request-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (byId('question').value.trim()) {
+    byId('request-status').textContent = 'Information responses are not connected in this interface preview.';
+  }
+});
+byId('instructions').addEventListener('click', () => byId('help').showModal());
+</script>
+</body>
+</html>
