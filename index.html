@@ -45,6 +45,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 table{border-collapse:collapse;width:100%;font-size:.9rem}
 th,td{border:1px solid #d3d4d7;padding:8px;text-align:left;white-space:nowrap}
 th{background:#eeeff1}
+.week-progress [data-completed]{border-color:#537894}
+#execution-status:empty{display:none}
+.submit-actions{display:flex;gap:6px;flex-wrap:wrap}
 .numeric{text-align:right;font-variant-numeric:tabular-nums}
 .plan{display:flex;flex-direction:column;min-height:310px}
 .plan table{min-width:420px}
@@ -57,7 +60,7 @@ dialog::backdrop{background:#181a1e55}
 </style>
 </head>
 <body>
-<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><span>Episode 1 of 4</span></div></nav></header>
+<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener" hidden>Research Parameters</a><span>Episode 1 of 4</span></div></nav></header>
 <main id="welcome">
   <article class="card welcome-card" aria-labelledby="welcome-title">
     <h1 id="welcome-title">Welcome to Line 35</h1>
@@ -96,22 +99,21 @@ dialog::backdrop{background:#181a1e55}
     <section class="card" aria-labelledby="orders-title">
       <h2 id="orders-title">Customer Orders</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Production due date</th></tr></thead>
-        <tbody><tr><td>CO001</td><td>D3510S4</td><td class="numeric">19,000</td><td>Jul 14</td></tr>
-        <tr><td>CO002</td><td>D3550GA10</td><td class="numeric">12,000</td><td>Jul 13</td></tr>
-        <tr><td>CO003</td><td>D3575GA10</td><td class="numeric">12,000</td><td>Jul 12</td></tr></tbody>
+        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required raw material</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Production due date</th></tr></thead>
+        <tbody id="customer-order-rows"></tbody>
       </table></div>
     </section>
-    <form class="card plan" id="plan" aria-labelledby="plan-title">
+    <form class="card plan" id="plan" aria-labelledby="plan-title" novalidate>
       <h2 id="plan-title">Today’s Production Plan</h2>
-      <p class="plan-day"><time datetime="2022-07-11">Monday, July 11</time></p>
+      <p class="plan-day"><time id="plan-date" datetime="2022-07-11">Monday, July 11</time></p>
       <p>Available time: 9 h</p>
       <div class="table-wrap"><table>
-        <thead><tr><th scope="col">Sequence</th><th scope="col">Product</th><th scope="col">Quantity (ft)</th><th scope="col">Planned time</th></tr></thead>
+        <thead><tr><th scope="col">Sequence</th><th scope="col">Product</th><th scope="col">Quantity (ft)</th><th scope="col">Planned time</th><th scope="col">Actions</th></tr></thead>
         <tbody id="plan-rows"></tbody>
       </table></div>
       <button id="add" type="button">+ Add product</button>
-      <div class="actions"><span id="remaining" aria-live="polite">Remaining time: 9 h</span><button class="primary">Submit production plan</button></div>
+      <p id="execution-status" role="status"></p>
+      <div class="actions"><span id="remaining" aria-live="polite">Remaining time: 9 h</span><div class="submit-actions"><button type="button" id="skip-production">Record no production</button> <button id="submit-production" class="primary">Submit production plan</button></div></div>
       <output id="plan-status" role="status"></output>
     </form>
   </div>
@@ -123,11 +125,135 @@ dialog::backdrop{background:#181a1e55}
 </dialog>
 <template id="plan-row">
   <tr><td class="sequence"></td><td><select required><option value="">Select product</option><option>D3510S4</option><option>D3550GA10</option><option>D3575GA10</option><option>D3550AL10</option><option>D3515GA</option><option>D3510GA</option></select></td>
-  <td><input required type="number" min="1" step="1"></td><td class="planned-time">—</td></tr>
+  <td><input required type="number" min="1" step="1"></td><td class="planned-time">—</td><td><button class="remove-row" type="button">Remove</button></td></tr>
 </template>
 <script>
 const byId = id => document.getElementById(id);
-const rates = {D3510S4:3300,D3550GA10:3400,D3575GA10:3000,D3550AL10:2500,D3515GA:7200,D3510GA:7100};
+byId('research-parameters').hidden = location.protocol !== 'file:';
+// Episode 1 inputs supplied for V3. The raw balances use the sheet's equivalent feet.
+const dates = ['2022-07-11','2022-07-12','2022-07-13','2022-07-14','2022-07-15'];
+const dailyHours = 9;
+const rates = {"D3510S4": 3300, "D3550GA10": 3400, "D3575GA10": 3000, "D3515GA": 7200, "D3510GA": 7100, "D3550AL10": 2500, "D3510AL": 5400};
+const materials = {"D3510S4": "5.210S422", "D3550GA10": "5.210GA20", "D3575GA10": "5.210GA20", "D3550AL10": "5.210AL40", "D3515GA": "5.210GA20", "D3510GA": "5.210GA20", "D3510AL": "5.210AL40"};
+const customerOrders = [
+  {
+    "id": "CO001",
+    "product": "D3510S4",
+    "quantity": 19000,
+    "arrival": "2022-07-11",
+    "due": "2022-07-14"
+  },
+  {
+    "id": "CO002",
+    "product": "D3550GA10",
+    "quantity": 12000,
+    "arrival": "2022-07-11",
+    "due": "2022-07-13"
+  },
+  {
+    "id": "CO003",
+    "product": "D3575GA10",
+    "quantity": 12000,
+    "arrival": "2022-07-11",
+    "due": "2022-07-12"
+  },
+  {
+    "id": "CO004",
+    "product": "D3575GA10",
+    "quantity": 11900,
+    "arrival": "2022-07-12",
+    "due": "2022-07-15"
+  },
+  {
+    "id": "CO005",
+    "product": "D3550AL10",
+    "quantity": 300,
+    "arrival": "2022-07-11",
+    "due": "2022-07-14"
+  },
+  {
+    "id": "CO006",
+    "product": "D3515GA",
+    "quantity": 18000,
+    "arrival": "2022-07-11",
+    "due": "2022-07-14"
+  },
+  {
+    "id": "CO007",
+    "product": "D3515GA",
+    "quantity": 12000,
+    "arrival": "2022-07-12",
+    "due": "2022-07-15"
+  },
+  {
+    "id": "CO008",
+    "product": "D3510GA",
+    "quantity": 50000,
+    "arrival": "2022-07-11",
+    "due": "2022-07-15"
+  },
+  {
+    "id": "CO009",
+    "product": "D3510GA",
+    "quantity": 63000,
+    "arrival": "2022-07-13",
+    "due": "2022-07-18"
+  }
+];
+const openingRaw = {"5.210S422": 18000, "5.210GA20": 145000};
+const openingFinished = {"D3510S4": 2500, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 300, "D3515GA": 5500, "D3510GA": 10000};
+const hoursTolerance = 1e-9;
+const dateLabel = new Intl.DateTimeFormat('en', {weekday:'long', month:'long', day:'numeric', timeZone:'UTC'});
+const shortDate = new Intl.DateTimeFormat('en', {month:'short', day:'numeric', timeZone:'UTC'});
+
+function openingState() {
+  return {day:0, raw:{...openingRaw}, finished:{...openingFinished}, productionHistory:[]};
+}
+
+function executeProductionDay(state, plan) {
+  if (state.day >= dates.length) return {errors:['Episode 1 production is complete.']};
+  const errors = [];
+  const demand = new Map();
+  let hours = 0;
+  for (const [index, {product, quantity}] of plan.entries()) {
+    if (!Object.hasOwn(rates, product) || !Number.isSafeInteger(quantity) || quantity <= 0) {
+      errors.push('Row ' + (index + 1) + ': select a product and enter a positive whole number of feet.');
+      continue;
+    }
+    hours += quantity / rates[product];
+    const material = materials[product];
+    demand.set(material, (demand.get(material) ?? 0) + quantity);
+    if (!Object.hasOwn(state.finished, product)) {
+      errors.push('Opening finished-goods inventory is not confirmed for ' + product + '.');
+    }
+  }
+  if (hours > dailyHours + hoursTolerance) {
+    errors.push('This plan exceeds today’s available production time by ' + format.format(hours - dailyHours) + ' h.');
+  }
+  for (const [material, required] of demand) {
+    if (!Object.hasOwn(state.raw, material)) {
+      errors.push('Available raw material is not confirmed for ' + material + '.');
+    } else if (required > state.raw[material]) {
+      errors.push(material + ': ' + format.format(required) + ' ft required, ' +
+        format.format(state.raw[material]) + ' ft available.');
+    }
+  }
+  if (errors.length) return {errors};
+
+  const raw = {...state.raw};
+  const finished = {...state.finished};
+  const production = plan.map(({product, quantity}) => {
+    const material = materials[product];
+    raw[material] -= quantity;
+    finished[product] += quantity;
+    return {product, material, plannedFt:quantity, actualFt:quantity, materialUsedFt:quantity, hours:quantity / rates[product]};
+  });
+  return {state:{day:state.day + 1, raw, finished, productionHistory:[...state.productionHistory, {
+    date:dates[state.day], hours, production, rawAfter:{...raw}, finishedAfter:{...finished},
+  }]}};
+}
+
+let simulation = openingState();
 const rows = byId('plan-rows');
 const format = new Intl.NumberFormat('en', {maximumFractionDigits:2});
 function remainingHours() {
@@ -140,22 +266,80 @@ function remainingHours() {
     hours += duration;
     row.querySelector('.planned-time').textContent = valid ? format.format(duration) + ' h' : '—';
   }
-  const remaining = 9 - hours;
+  const remaining = dailyHours - hours;
   byId('remaining').textContent = remaining < -1e-9
     ? 'Over available time by ' + format.format(-remaining) + ' h'
     : 'Remaining time: ' + format.format(Math.max(0, remaining)) + ' h';
   return remaining;
 }
+function numberRows() {
+  for (const [index, row] of Array.from(rows.rows).entries()) {
+    const sequence = index + 1;
+    row.querySelector('.sequence').textContent = sequence;
+    row.querySelector('select').setAttribute('aria-label', 'Product for row ' + sequence);
+    row.querySelector('input').setAttribute('aria-label', 'Quantity in feet for row ' + sequence);
+    row.querySelector('.remove-row').setAttribute('aria-label', 'Remove row ' + sequence);
+  }
+}
+
 function addRow() {
   const row = byId('plan-row').content.firstElementChild.cloneNode(true);
-  const sequence = rows.rows.length + 1;
-  row.querySelector('.sequence').textContent = sequence;
-  row.querySelector('select').setAttribute('aria-label', 'Product for row ' + sequence);
-  row.querySelector('input').setAttribute('aria-label', 'Quantity in feet for row ' + sequence);
   rows.append(row);
+  row.querySelector('.remove-row').addEventListener('click', () => {
+    row.remove();
+    if (!rows.rows.length) addRow();
+    numberRows();
+    remainingHours();
+    byId('plan-status').textContent = '';
+    byId('add').focus();
+  });
+  numberRows();
   return row;
 }
-addRow();
+
+function renderProductionDay() {
+  const complete = simulation.day === dates.length;
+  const date = dates[Math.min(simulation.day, dates.length - 1)];
+  byId('plan-date').dateTime = date;
+  byId('plan-date').textContent = dateLabel.format(new Date(date));
+  document.querySelectorAll('.week-progress li').forEach((step, index) => {
+    step.toggleAttribute('data-completed', index < simulation.day);
+    if (index === simulation.day) step.setAttribute('aria-current', 'step');
+    else step.removeAttribute('aria-current');
+  });
+  const orderRows = byId('customer-order-rows');
+  orderRows.replaceChildren();
+  for (const order of customerOrders.filter(entry => entry.arrival <= date)) {
+    const row = orderRows.insertRow();
+    for (const value of [order.id, order.product, materials[order.product],
+      format.format(order.quantity), shortDate.format(new Date(order.due))]) row.insertCell().textContent = value;
+    row.cells[3].className = 'numeric';
+  }
+  rows.replaceChildren();
+  for (const id of ['add', 'skip-production', 'submit-production']) byId(id).disabled = complete;
+  if (!complete) addRow();
+  byId('schedule-title').textContent = complete ? 'Episode 1 production complete' : 'Plan today’s production';
+  if (complete) byId('remaining').textContent = 'All five production days recorded.';
+  else remainingHours();
+}
+
+function submitProduction(plan) {
+  const result = executeProductionDay(simulation, plan);
+  if (result.errors) {
+    byId('plan-status').textContent = result.errors.join(' ') +
+      ' Use Information Request if you need more information to revise your plan.';
+    return;
+  }
+  simulation = result.state;
+  const day = simulation.productionHistory.at(-1);
+  const output = day.production.reduce((total, entry) => total + entry.actualFt, 0);
+  renderProductionDay();
+  byId('plan-status').textContent = '';
+  byId('execution-status').textContent = dateLabel.format(new Date(day.date)) + ': ' +
+    format.format(output) + ' ft produced in ' + format.format(day.hours) + ' h.';
+}
+
+renderProductionDay();
 byId('add').addEventListener('click', () => addRow().querySelector('select').focus());
 byId('plan').addEventListener('input', () => {
   remainingHours();
@@ -163,9 +347,14 @@ byId('plan').addEventListener('input', () => {
 });
 byId('plan').addEventListener('submit', event => {
   event.preventDefault();
-  byId('plan-status').textContent = remainingHours() < -1e-9
-    ? 'This plan exceeds today’s available production time.'
-    : 'Plan checked. Submission is simulated in this interface preview.';
+  submitProduction(Array.from(rows.rows, row => ({
+    product: row.querySelector('select').value,
+    quantity: row.querySelector('input').valueAsNumber,
+  })));
+});
+byId('skip-production').addEventListener('click', () => {
+  const hasDraft = Array.from(rows.rows).some(row => row.querySelector('select').value || row.querySelector('input').value);
+  if (!hasDraft || window.confirm('Discard the draft and record no production for today?')) submitProduction([]);
 });
 byId('question').addEventListener('input', event => {
   byId('request-button').disabled = !event.target.value.trim();
