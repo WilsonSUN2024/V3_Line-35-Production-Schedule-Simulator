@@ -369,6 +369,12 @@ const episodes = [
     scriptedBreakdown:{day:1, machine:'Flying Saw', downDays:2,
       cause:'The frame side plate that supports the flying saw clamp is badly worn.'},
   }},
+  // Episode 3: Episode 1 with the stainless coil (5.210S422) delayed from Wednesday to Friday. The delay is not
+  // announced: until Wednesday the supplier's original date is what participants can find out; from Wednesday,
+  // Information Request reports the new date.
+  {...episode1, number:3,
+    rawArrivals:episode1.rawArrivals.map(entry => entry.material === '5.210S422' ? {...entry, date:'2022-07-15', originalDate:entry.date} : entry),
+    machineSettings:{...episode1.machineSettings, openingProducedSincePm:{...episode1.machineSettings.openingProducedSincePm}}},
 ];
 const totalEpisodes = 4;
 function loadEpisode(index) {
@@ -925,6 +931,7 @@ function episodeJson() {
   return JSON.stringify({participantId, episode:episodeNumber,
     startedAt:episodeStartedAt?.toISOString() ?? null, completedAt:episodeCompletedAt?.toISOString() ?? null,
     exportedAt:new Date().toISOString(), userAgent:navigator.userAgent,
+    rawMaterialDeliveries:rawArrivals,
     machineSettings:{machines, pmHours, breakdownBands:breakdownBands.map(band => ({below:Number.isFinite(band.below) ? band.below : null, probability:band.probability})),
       ...episodeMachineSettings},
     results:simulation.results ?? null, days:simulation.productionHistory, events:eventLog}, null, 2);
@@ -1066,6 +1073,14 @@ function normalizeQuestion(question) {
     })
     // "CO1", "CO 01", "co-1" → CO001
     .replace(/\bCO\s?-?\s?0*(\d{1,3})\b/g, (match, number) => 'CO' + number.padStart(3, '0'));
+}
+
+// The delivery schedule as participants can know it on a given day. A delayed delivery shows its original date
+// until that date, and its new date (marked as delayed) from then on.
+function visibleArrivals(today) {
+  return rawArrivals.map(entry => entry.originalDate && today < entry.originalDate
+    ? {material:entry.material, quantityFt:entry.quantityFt, date:entry.originalDate, delayedFrom:null}
+    : {material:entry.material, quantityFt:entry.quantityFt, date:entry.date, delayedFrom:entry.originalDate ?? null});
 }
 
 function addDays(date, days) {
@@ -1277,16 +1292,20 @@ function answerInformationRequest(question, state, previousRequest) {
     const upcoming = deliveries;
     let codes = selected.length ? selected : Object.keys(state.raw);
     if (upcoming && !selected.length) {
-      const nextArrival = code => rawArrivals.filter(entry => entry.material === code && entry.date > today)
+      const nextArrival = code => visibleArrivals(today).filter(entry => entry.material === code && entry.date > today)
         .map(entry => entry.date).sort()[0];
       codes = codes.filter(nextArrival).sort((a, b) => nextArrival(a).localeCompare(nextArrival(b)));
       if (!codes.length) return reply('answered', 'No further raw material deliveries are scheduled for this episode.', [], 'raw-inventory');
     }
     const coilNote = /\bHOW MANY\b/.test(query) && /\bCOILS?\b/.test(query) ? 'Raw material inventory is tracked in feet. ' : '';
     const text = codes.map(code => {
-      const receipts = rawArrivals.filter(entry => entry.material === code && entry.date > today);
-      const expected = receipts.map(entry => feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) + '.').join(' ');
-      if (upcoming) return code + ': ' + (expected || 'No further deliveries are scheduled for this episode.');
+      const receipts = visibleArrivals(today).filter(entry => entry.material === code && entry.date > today);
+      const expected = receipts.map(entry => feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) +
+        (entry.delayedFrom ? ' (delayed from ' + longDate(entry.delayedFrom) + ')' : '') + '.').join(' ');
+      // A delivery that arrived this morning is already in stock.
+      const arrivedToday = visibleArrivals(today).filter(entry => entry.material === code && entry.date === today)
+        .map(entry => feet(entry.quantityFt) + ' arrived today' + (entry.delayedFrom ? ' (delayed from ' + longDate(entry.delayedFrom) + ')' : '') + ' and is in stock.').join(' ');
+      if (upcoming) return code + ': ' + ([arrivedToday, expected].filter(Boolean).join(' ') || 'No further deliveries are scheduled for this episode.');
       const quantity = state.raw[code];
       if (quantity === undefined) return code + ': current raw material inventory is unavailable.';
       return code + ' raw material inventory: ' + feet(quantity) + '.' + (!quantity && expected ? ' ' + expected : '');
@@ -1357,8 +1376,9 @@ function answerInformationRequest(question, state, previousRequest) {
         // "Can I make CO005?" also reports the raw material the shortfall would draw on.
         (canFill && Object.hasOwn(state.raw, material) ? ' ' + material + ' raw material inventory: ' + feet(state.raw[material]) + '.' +
           // As in raw material answers, an empty stock also reports the expected deliveries.
-          (state.raw[material] ? '' : rawArrivals.filter(entry => entry.material === material && entry.date > today)
-            .map(entry => ' ' + feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) + '.').join('')) : '') :
+          (state.raw[material] ? '' : visibleArrivals(today).filter(entry => entry.material === material && entry.date > today)
+            .map(entry => ' ' + feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) +
+              (entry.delayedFrom ? ' (delayed from ' + longDate(entry.delayedFrom) + ')' : '') + '.').join('')) : '') :
         'Current stock covers the order quantity.'));
   }
   // "CO001" or "When is CO003 due?": the order's details as shown in Customer Orders.
