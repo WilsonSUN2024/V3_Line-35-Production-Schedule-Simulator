@@ -93,7 +93,7 @@ dialog::backdrop{background:#181a1e55}
 </style>
 </head>
 <body>
-<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener">Research Parameters</a><span>Episode 1 of 4</span></div></nav></header>
+<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener">Research Parameters</a><span id="episode-label">Episode 1 of 4</span></div></nav></header>
 <main id="welcome">
   <article class="card welcome-card" aria-labelledby="welcome-title">
     <h1 id="welcome-title">Welcome to Line 35</h1>
@@ -229,12 +229,12 @@ dialog::backdrop{background:#181a1e55}
 <script>
 const byId = id => document.getElementById(id);
 // Episode 1 inputs supplied for V3. The raw balances use the sheet's equivalent feet.
-const dates = ['2022-07-11','2022-07-12','2022-07-13','2022-07-14','2022-07-15'];
+let dates = ['2022-07-11','2022-07-12','2022-07-13','2022-07-14','2022-07-15'];
 const dailyHours = 9;
 byId('daily-production-time').textContent = dailyHours + ' h';
 const rates = {"D3510S4": 3300, "D3550GA10": 3400, "D3575GA10": 3000, "D3515GA": 7200, "D3510GA": 7100, "D3550AL10": 2500, "D3510AL": 5400};
 const materials = {"D3510S4": "5.210S422", "D3550GA10": "5.210GA20", "D3575GA10": "5.210GA20", "D3550AL10": "5.210AL40", "D3515GA": "5.210GA20", "D3510GA": "5.210GA20", "D3510AL": "5.210AL40"};
-const customerOrders = [
+let customerOrders = [
   {
     "id": "CO001",
     "product": "D3510S4",
@@ -300,8 +300,8 @@ const customerOrders = [
   }
 ];
 // No stainless (5.210S422) or aluminum (5.210AL40) coil at the start: CO001 and CO005 depend on Wednesday's deliveries.
-const openingRaw = {"5.210S422": 0, "5.210GA20": 145000, "5.210AL40": 0};
-const rawArrivals = [
+let openingRaw = {"5.210S422": 0, "5.210GA20": 145000, "5.210AL40": 0};
+let rawArrivals = [
   {date:'2022-07-13', material:'5.210S422', quantityFt:20000},
   {date:'2022-07-13', material:'5.210AL40', quantityFt:24300},
   {date:'2022-07-14', material:'5.210GA20', quantityFt:47000},
@@ -315,7 +315,7 @@ const productFinancials = {
   D3510GA: {cost:'0.6017', price:'3.66'},
 };
 // D3510S4 and D3550AL10 start at 0 so that CO001 and CO005 depend on the stainless and aluminum coil arriving Wednesday.
-const openingFinished = {"D3510S4": 0, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 0, "D3515GA": 5500, "D3510GA": 10000};
+let openingFinished = {"D3510S4": 0, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 0, "D3515GA": 5500, "D3510GA": 10000};
 const changeoverMinutes = {
   D3510S4: {D3510S4:0, D3550GA10:140, D3575GA10:140, D3515GA:120, D3510GA:120, D3550AL10:140},
   D3550GA10: {D3510S4:140, D3550GA10:0, D3575GA10:0, D3515GA:20, D3510GA:20, D3550AL10:120},
@@ -342,12 +342,13 @@ const breakdownBands = [
   {below:0.8, probability:0.15}, {below:1, probability:0.30}, {below:Infinity, probability:0.50},
 ];
 const breakdownProbability = level => breakdownBands.find(band => level < band.below).probability;
-// Settings for this episode. A breakdown happens on a production day when the day's fixed random number is
+// Machine settings per episode. A breakdown happens on a production day when the day's fixed random number is
 // below the line's breakdown probability. Every participant gets the same numbers.
 // Episode 1: every number is at least 0.50, the highest probability, so no breakdown can occur.
-const episodeMachineSettings = {
+let episodeMachineSettings = {
   openingProducedSincePm:{'Roll-Former':65100, 'Flying Saw':50800, 'Uncoiler':27650, 'Pay-off Table':28400},
   dailyRandomNumbers:[0.62, 0.71, 0.55, 0.83, 0.68],
+  scriptedBreakdown:null,
 };
 const machineLevel = (state, name) => state.machines[name] / machineByName[name].threshold;
 const levelFormat = new Intl.NumberFormat('en', {style:'percent', minimumFractionDigits:1, maximumFractionDigits:1});
@@ -355,9 +356,31 @@ const hoursTolerance = 1e-9;
 const dateLabel = new Intl.DateTimeFormat('en', {weekday:'long', month:'long', day:'numeric', timeZone:'UTC'});
 const shortDate = new Intl.DateTimeFormat('en', {month:'short', day:'numeric', timeZone:'UTC'});
 
+// Episodes. Episode 2 uses Episode 1's orders, inventory and deliveries; only the machine events differ.
+const episode1 = {number:1, dates, customerOrders, openingRaw, rawArrivals, openingFinished, machineSettings:episodeMachineSettings};
+const episodes = [
+  episode1,
+  {...episode1, number:2, machineSettings:{
+    openingProducedSincePm:{...episode1.machineSettings.openingProducedSincePm},
+    // Every number is at least 0.50, so the scripted Flying Saw breakdown is the only one.
+    dailyRandomNumbers:[0.62, 0.71, 0.55, 0.83, 0.68],
+    // A real event: the Flying Saw breaks down on Tuesday whatever the machine condition or PM. If the line does not
+    // produce that day, it breaks down on the next production day. The line is down that day and the next.
+    scriptedBreakdown:{day:1, machine:'Flying Saw', downDays:2,
+      cause:'The frame side plate that supports the flying saw clamp is badly worn.'},
+  }},
+];
+const totalEpisodes = 4;
+function loadEpisode(index) {
+  const episode = episodes[index];
+  ({dates, customerOrders, openingRaw, rawArrivals, openingFinished} = episode);
+  episodeMachineSettings = episode.machineSettings;
+  episodeNumber = episode.number;
+}
+
 function openingState() {
   return {day:0, phase:'production', raw:{...openingRaw}, finished:{...openingFinished}, preparedOrders:{}, productionHistory:[],
-    machines:{...episodeMachineSettings.openingProducedSincePm}};
+    machines:{...episodeMachineSettings.openingProducedSincePm}, downDays:[], scriptedBreakdownDone:false};
 }
 
 function timeProductionPlan(plan) {
@@ -373,6 +396,15 @@ function timeProductionPlan(plan) {
 
 function executeProductionDay(state, plan, pmMachines = []) {
   if (state.day >= dates.length || state.phase !== 'production') return {errors:['Production is closed for the current day.']};
+  // A day when the line is down after a breakdown: no production and no preventive maintenance.
+  if (state.downDays.includes(state.day)) {
+    if (plan.length || pmMachines.length) return {errors:['The line is down today. No production or preventive maintenance can be scheduled.']};
+    return {state:{...state, phase:'preparation', productionHistory:[...state.productionHistory, {
+      date:dates[state.day], lineDown:true, hours:0, productionHours:0, changeoverMinutes:0, production:[], plannedFt:0, producedFt:0,
+      preventiveMaintenance:[], maintenanceHours:0, pmCost:0, risk:null, breakdown:null,
+      machinesBefore:{...state.machines}, machinesAfter:{...state.machines}, rawAfter:{...state.raw}, finishedAfter:{...state.finished},
+    }]}};
+  }
   const errors = [];
   const demand = new Map();
   let productionHours = 0;
@@ -426,7 +458,17 @@ function executeProductionDay(state, plan, pmMachines = []) {
   // probability of the most worn machine (after PM). The whole day's production is then lost.
   let risk = null;
   let breakdown = null;
-  if (plannedFt > 0) {
+  let downDays = state.downDays;
+  let scriptedBreakdownDone = state.scriptedBreakdownDone;
+  const scripted = episodeMachineSettings.scriptedBreakdown;
+  if (plannedFt > 0 && scripted && !scriptedBreakdownDone && state.day >= scripted.day) {
+    // The scheduled event happens on its day, or on the next production day, regardless of machine condition or PM.
+    const machine = machineByName[scripted.machine];
+    breakdown = {machine:machine.name, scripted:true, cause:scripted.cause, downDays:scripted.downDays,
+      level:machineState[machine.name] / machine.threshold, probability:null, randomNumber:null, repairCost:machine.repairCost};
+    downDays = [...downDays, ...Array.from({length:scripted.downDays - 1}, (_, offset) => state.day + 1 + offset)];
+    scriptedBreakdownDone = true;
+  } else if (plannedFt > 0) {
     const worst = machines.reduce((most, machine) =>
       machineState[machine.name] / machine.threshold > machineState[most.name] / most.threshold ? machine : most);
     const level = machineState[worst.name] / worst.threshold;
@@ -450,7 +492,7 @@ function executeProductionDay(state, plan, pmMachines = []) {
   } else {
     for (const machine of machines) machineState[machine.name] += producedFt;
   }
-  return {state:{...state, phase:'preparation', raw, finished, machines:machineState, productionHistory:[...state.productionHistory, {
+  return {state:{...state, phase:'preparation', raw, finished, machines:machineState, downDays, scriptedBreakdownDone, productionHistory:[...state.productionHistory, {
     date:dates[state.day], hours, productionHours, changeoverMinutes:setupMinutes, production, plannedFt, producedFt,
     preventiveMaintenance:[...pmMachines], maintenanceHours, pmCost, risk, breakdown,
     machinesBefore:{...state.machines}, machinesAfter:{...machineState},
@@ -533,7 +575,7 @@ let informationRequests = [];
 
 // Data recording: every decision and action is logged with a timestamp, and the episode is exported as
 // CSV (one row per event) and JSON (all records) when it ends.
-const episodeNumber = 1;
+let episodeNumber = 1;
 let participantId = '';
 let episodeStartedAt = null;
 let episodeCompletedAt = null;
@@ -545,6 +587,13 @@ function logEvent(type, detail = {}) {
     elapsedSeconds:episodeStartedAt ? Math.round((now - episodeStartedAt) / 100) / 10 : 0,
     episode:episodeNumber, date:dates[Math.min(simulation.day, dates.length - 1)],
     phase:complete ? 'complete' : simulation.phase, type, ...detail});
+}
+// When production resumes after the current or most recent downtime.
+function resumeText(state) {
+  if (!state.downDays.length) return '';
+  const lastDown = Math.max(...state.downDays);
+  return lastDown + 1 < dates.length ? 'Production resumes on ' + dateLabel.format(new Date(dates[lastDown + 1])) + '.' :
+    'Production does not resume before the end of this episode.';
 }
 const describeMachines = state => machines.map(machine => machine.name + ' ' + levelFormat.format(state[machine.name] / machine.threshold)).join('; ');
 const describePlan = plan => plan.length ? plan.map(({product, quantity}) => product + ':' + quantity).join('; ') : 'none';
@@ -683,12 +732,28 @@ function renderProductionDay() {
   questionInput.disabled = complete;
   requestButton.disabled = true;
   rows.replaceChildren();
+  const lineDown = !complete && simulation.downDays.includes(simulation.day);
   for (const id of ['add', 'add-pm', 'submit-production']) byId(id).disabled = complete;
   byId('assign-inventory').disabled = true;
   if (!complete) addRow();
-  byId('schedule-title').textContent = complete ? 'Episode 1 complete' : 'Plan today’s production';
+  byId('submit-production').textContent = lineDown ? 'Confirm no production today' : 'Submit production schedule';
+  byId('daily-production-time').textContent = lineDown ? '0 h (the line is down for repairs)' : dailyHours + ' h';
+  if (lineDown) {
+    // The line is down: the plan is locked and the participant confirms a day without production.
+    for (const control of rows.querySelectorAll('select, input, button')) control.disabled = true;
+    byId('add').disabled = true;
+    byId('add-pm').disabled = true;
+    const breakdownDay = simulation.productionHistory.findLast(day => day.breakdown?.scripted);
+    const status = byId('execution-status');
+    status.classList.add('breakdown');
+    status.textContent = dateLabel.format(new Date(date)) + ': the line is down. The ' + (breakdownDay?.breakdown.machine ?? 'machine') +
+      ' is still being repaired, so no production or preventive maintenance can be scheduled today. ' + resumeText(simulation) +
+      ' You can still use Information Request and prepare customer orders from current stock.';
+  }
+  byId('schedule-title').textContent = complete ? 'Episode ' + episodeNumber + ' complete' : lineDown ? 'The line is down today' : 'Plan today’s production';
   byId('schedule-description').hidden = complete;
-  byId('schedule-description').textContent = 'Choose the products, quantities, and production sequence for today.';
+  byId('schedule-description').textContent = lineDown ? 'Confirm today without production, then choose which orders to prepare.' :
+    'Choose the products, quantities, and production sequence for today.';
   byId('time-breakdown').hidden = complete;
   if (complete) {
     byId('planned-total').textContent = 'All five production days recorded.';
@@ -714,7 +779,8 @@ function submitProduction(plan, pmMachines = []) {
     pmMachines:day.preventiveMaintenance.join('; '), pmCost:day.pmCost,
     breakdownMachine:day.breakdown?.machine ?? '', breakdownProbability:day.risk?.probability ?? '',
     randomNumber:day.risk?.randomNumber ?? '', repairCost:day.breakdown?.repairCost ?? '',
-    producedFt:day.producedFt, machineStatus:describeMachines(day.machinesAfter)});
+    producedFt:day.producedFt, machineStatus:describeMachines(day.machinesAfter),
+    detail:day.lineDown ? 'Line down (repair in progress)' : day.breakdown?.scripted ? 'Scheduled breakdown: ' + day.breakdown.cause + ' Line down for ' + day.breakdown.downDays + ' days.' : undefined});
   const output = day.production.reduce((total, entry) => total + entry.actualFt, 0);
   for (const control of rows.querySelectorAll('select, input, button')) control.disabled = true;
   byId('add').disabled = true;
@@ -731,8 +797,15 @@ function submitProduction(plan, pmMachines = []) {
   const maintenanceText = day.preventiveMaintenance.length ? ' Preventive maintenance completed: ' +
     day.preventiveMaintenance.map(name => name + ' ($' + machineByName[name].pmCost + ')').join(', ') + '.' : '';
   const status = byId('execution-status');
-  status.classList.toggle('breakdown', Boolean(day.breakdown));
-  status.textContent = day.breakdown
+  status.classList.toggle('breakdown', Boolean(day.breakdown || day.lineDown));
+  status.textContent = day.lineDown
+    ? dateLabel.format(new Date(day.date)) + ': the line was down for repairs. No production today. ' + resumeText(simulation)
+    : day.breakdown?.scripted
+    ? dateLabel.format(new Date(day.date)) + ': the ' + day.breakdown.machine + ' broke down. Cause: ' + day.breakdown.cause +
+      ' The line was stopped and no production was completed today. The line will remain down ' +
+      (day.breakdown.downDays > 1 ? 'through ' + (dates[simulation.day + day.breakdown.downDays - 1] ? dateLabel.format(new Date(dates[simulation.day + day.breakdown.downDays - 1])) : 'the end of this episode') + '. ' : 'for the rest of today. ') +
+      resumeText(simulation) + ' Repair cost: $' + day.breakdown.repairCost + '.' + maintenanceText
+    : day.breakdown
     ? dateLabel.format(new Date(day.date)) + ': the ' + day.breakdown.machine + ' broke down. The line was stopped for the day and no production was completed. Repair cost: $' +
       day.breakdown.repairCost + '.' + maintenanceText
     : dateLabel.format(new Date(day.date)) + ': ' + (output ? format.format(output) + ' ft produced in ' + format.format(day.productionHours) + ' h' +
@@ -754,6 +827,10 @@ byId('plan').addEventListener('input', () => {
 byId('plan').addEventListener('submit', event => {
   event.preventDefault();
   if (simulation.phase !== 'production' || simulation.day >= dates.length) return;
+  if (simulation.downDays.includes(simulation.day)) {
+    submitProduction([], []);
+    return;
+  }
   const maintenance = pmRows().map(row => row.querySelector('select').value);
   const draft = productRows().map(row => {
     const input = row.querySelector('input');
@@ -871,10 +948,39 @@ function exportEpisodeData() {
   byId('data-export-status').textContent = 'Your episode data was downloaded to this computer as ' +
     exportFileName('csv') + ' and ' + exportFileName('json') + '. If the files did not download, use the buttons below.';
 }
+// Start the next episode: a fresh week with the same participant ID.
+byId('start-next-episode').addEventListener('click', () => {
+  const index = episodes.findIndex(episode => episode.number === episodeNumber + 1);
+  if (index < 0) return;
+  loadEpisode(index);
+  simulation = openingState();
+  informationRequests = [];
+  eventLog = [];
+  episodeStartedAt = new Date();
+  episodeCompletedAt = null;
+  byId('episode-label').textContent = 'Episode ' + episodeNumber + ' of ' + totalEpisodes;
+  byId('execution-status').textContent = '';
+  byId('execution-status').classList.remove('breakdown');
+  byId('data-export-status').textContent = '';
+  byId('performance').hidden = true;
+  byId('scheduling').hidden = false;
+  renderProductionDay();
+  byId('plan-status').textContent = 'Episode ' + episodeNumber + ' has started.';
+  logEvent('episode_start', {detail:'Participant ID ' + participantId, machineStatus:describeMachines(simulation.machines)});
+  logEvent('day_start');
+  byId('schedule-title').focus();
+});
 byId('download-csv').addEventListener('click', () => downloadFile(exportFileName('csv'), episodeCsv(), 'text/csv;charset=utf-8'));
 byId('download-json').addEventListener('click', () => downloadFile(exportFileName('json'), episodeJson(), 'application/json'));
 // Episode performance: the two outcome measures, with a short breakdown of profit.
 function showPerformance(results) {
+  byId('performance-title').textContent = 'Episode ' + episodeNumber + ' performance';
+  const next = episodes.find(episode => episode.number === episodeNumber + 1);
+  byId('start-next-episode').textContent = 'Start Episode ' + (episodeNumber + 1);
+  byId('start-next-episode').hidden = episodeNumber >= totalEpisodes;
+  byId('start-next-episode').disabled = !next;
+  byId('next-episode-note').textContent = episodeNumber >= totalEpisodes ? 'You have completed all episodes. Thank you.' :
+    next ? '' : 'Episode ' + (episodeNumber + 1) + ' is not available yet.';
   byId('performance-period').textContent = dateLabel.format(new Date(dates[0])) + ' – ' +
     dateLabel.format(new Date(dates.at(-1)));
   byId('on-time-rate').textContent = results.onTimePreparationRate === null ? '—' : percent.format(results.onTimePreparationRate);
@@ -1043,7 +1149,7 @@ function answerInformationRequest(question, state, previousRequest) {
     [/\bUN[ -]?COILERS?\b/, 'Uncoiler'], [/\bPAY[ -]?OFF(?:[ -]?TABLES?)?\b/, 'Pay-off Table'],
   ].filter(([pattern]) => pattern.test(query)).map(([, name]) => name);
   const pmWords = /\b(PM|PMS|PREVENTIVE|PREVENTATIVE|MAINTENANCE|MAINTAIN\w*|SERVIC\w*)\b/.test(query);
-  const breakdownWords = /\b(BREAK[ -]?DOWNS?|BREAKS?\s+DOWN|BREAKING\s+DOWN|BROKE|BROKEN|FAILURES?|MALFUNCTION\w*|REPAIR\w*|FIX\w*|STOP\w*|DOWNTIME)\b/.test(query);
+  const breakdownWords = /\b(BREAK[ -]?DOWNS?|BREAKS?\s+DOWN|BREAKING\s+DOWN|BROKE|BROKEN|FAILURES?|MALFUNCTION\w*|REPAIR\w*|FIX\w*|STOP\w*|DOWNTIME|RESUM\w*|LINE\s+(?:IS\s+)?DOWN|BACK\s+(?:IN|TO)\s+(?:OPERATION|PRODUCTION|SERVICE))\b/.test(query);
   if (machineNames.length || pmWords || breakdownWords ||
     /\b(MACHINES?|MACHINERY|EQUIPMENT|DETERIORAT\w*|THRESHOLDS?|WEAR|WORN|HEALTH)\b/.test(query)) {
     const selected = machineNames.length ? machines.filter(machine => machineNames.includes(machine.name)) : machines;
@@ -1071,7 +1177,10 @@ function answerInformationRequest(question, state, previousRequest) {
     const repairCosts = 'Repair cost per breakdown: ' + selected.map(machine => machine.name + ' $' + machine.repairCost).join(', ') + '.';
     const history = state.productionHistory.filter(day => day.breakdown);
     const breakdownHistory = 'Breakdowns this episode: ' + (history.length
-      ? history.map(day => day.breakdown.machine + ' on ' + longDate(day.date)).join('; ') + '.' : 'none.');
+      ? history.map(day => day.breakdown.machine + ' on ' + longDate(day.date) +
+        (day.breakdown.cause ? ' (cause: ' + day.breakdown.cause.replace(/\.$/, '') + '; line down for ' + day.breakdown.downDays + ' days)' : '')).join('; ') + '.' : 'none.');
+    // Current downtime, reported first when the line is down today.
+    const downNow = state.downDays.includes(state.day) ? 'The line is down today for repairs. ' + resumeText(state) + ' ' : '';
     const parts = [];
     let topic;
     if (probabilityWords) {
@@ -1099,7 +1208,7 @@ function answerInformationRequest(question, state, previousRequest) {
       parts.push(...selected.map(statusLine));
       topic ??= 'machine-status';
     }
-    return reply('answered', parts.join(' '), [], topic ?? 'machine-costs');
+    return reply('answered', downNow + parts.join(' '), [], topic ?? 'machine-costs');
   }
   // How results are measured: on-time preparation rate, prepared order profitability, or both.
   // Only the rules are given; the participant's own rate or profit is not calculated here.
@@ -1214,6 +1323,9 @@ function answerInformationRequest(question, state, previousRequest) {
   // Daily production time is shown on screen.
   if (!products.length && !orders.length &&
     /\b(HOURS?|PRODUCTION TIME|AVAILABLE TIME|TIME AVAILABLE|TIME LEFT|SHIFT)\b/.test(query)) {
+    if (state.downDays.includes(state.day)) {
+      return reply('answered', 'Available production time today: 0 h. The line is down for repairs. ' + resumeText(state), [], 'production-time');
+    }
     return reply('answered', 'Available daily production time: ' + dailyHours + ' h. Changeover time counts toward this limit.', [], 'production-time');
   }
   // Lead time and capacity are not offered.
