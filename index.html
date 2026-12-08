@@ -234,7 +234,19 @@ const customerOrders = [
     "due": "2022-07-18"
   }
 ];
-const openingRaw = {"5.210S422": 18000, "5.210GA20": 145000};
+const openingRaw = {"5.210S422": 18000, "5.210GA20": 145000, "5.210AL40": 0};
+const rawArrivals = [
+  {date:'2022-07-13', material:'5.210AL40', quantityFt:24300},
+  {date:'2022-07-14', material:'5.210GA20', quantityFt:47000},
+];
+const productFinancials = {
+  D3510S4: {cost:'2.0142', price:'10.35'},
+  D3550GA10: {cost:'0.6458', price:'3.89'},
+  D3575GA10: {cost:'0.6056', price:'3.89'},
+  D3550AL10: {cost:'1.14', price:'6.89'},
+  D3515GA: {cost:'0.5914', price:'3.64'},
+  D3510GA: {cost:'0.6017', price:'3.66'},
+};
 const openingFinished = {"D3510S4": 2500, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 300, "D3515GA": 5500, "D3510GA": 10000};
 const changeoverMinutes = {
   D3510S4: {D3510S4:0, D3550GA10:140, D3575GA10:140, D3515GA:120, D3510GA:120, D3550AL10:140},
@@ -558,7 +570,12 @@ function finishPreparation(orderIds) {
   const day = simulation.productionHistory.at(-1);
   day.preparedOrderIds = result.selections;
   day.finishedAfterPreparation = {...result.finished};
-  simulation = {...simulation, day:simulation.day + 1, phase:'production',
+  const nextDay = simulation.day + 1;
+  const raw = {...simulation.raw};
+  for (const receipt of rawArrivals.filter(entry => entry.date === dates[nextDay])) {
+    raw[receipt.material] = (raw[receipt.material] ?? 0) + receipt.quantityFt;
+  }
+  simulation = {...simulation, day:nextDay, raw, phase:'production',
     finished:result.finished, preparedOrders:result.preparedOrders};
   informationRequests = [];
   assignmentDialog.close();
@@ -580,22 +597,80 @@ const questionInput = byId('question');
 const requestButton = byId('request-button');
 const requestHistory = byId('request-history');
 
-function answerFinishedGoodsQuestion(question, state, previousRequest) {
+function answerInformationRequest(question, state, previousRequest) {
   const query = question.toUpperCase();
   const orders = [...new Set(query.match(/\bCO\s*\d+\b/g) ?? [])].map(code => code.replace(/\s/g, ''));
   const products = [...new Set(query.match(/\bD35[A-Z0-9]+(?:-[A-Z0-9]+)*\b/g) ?? [])];
   const stock = /\b(INVENTORY|STOCK|ON HAND|AVAILABLE|ENOUGH|HOW MUCH|HOW MANY|HAVE|QUANTITY|QUANTITIES)\b/.test(query);
   const finished = /\b(FINISHED GOODS?|FINISHED PRODUCTS?|FG)\b/.test(query);
-  const raw = /\b(RAW MATERIALS?|COILS?|ALUMINUM|STEEL)\b|\b5\.210[A-Z0-9]+/.test(query);
+  const rawCodes = query.match(/\b5\.210[A-Z0-9]+\b/g) ?? [];
+  const rawAliases = [
+    [/\b(AL|ALUMINUM|ALUMINIUM)\b/, '5.210AL40'],
+    [/\b(GA|GALVANI[ZS]ED)\b/, '5.210GA20'],
+    [/\b(S4|STAINLESS)\b/, '5.210S422'],
+  ];
+  const raw = rawCodes.length || /\b(RAW MATERIALS?|COILS?)\b/.test(query) ||
+    (!finished && (stock || /\b(ARRIV\w*|DELIVER\w*|COMING)\b/.test(query)) &&
+      rawAliases.some(([pattern]) => pattern.test(query)));
   const advice = /\b(WHAT SHOULD|WHICH SHOULD|SHOULD I|SHOULD WE|RECOMMEND|PRIORITIZE|BEST PLAN)\b/.test(query);
-  const otherTopic = /\b(PRODUCTION RATE|CHANGEOVER|LEAD TIME|DELIVERY|SHIPMENT|COST|PRICE|CAPACITY|SETUP TIME)\b/.test(query);
-  const inventoryFollowUp = previousRequest?.topic === 'finished-goods-inventory' &&
-    /^(?:AND\s+)?(?:WHAT\s+ABOUT|HOW\s+ABOUT|AND)\s+D35[A-Z0-9]+(?:-[A-Z0-9]+)*[?.!]?\s*$/.test(query.trim());
+  const changeover = /\b(CHANGE[ -]?OVERS?|SET[ -]?UP TIME|SWITCH(?:ING)? FROM|SWITCH(?:ING)? BETWEEN)\b/.test(query);
+  const cost = /\bCOSTS?\b/.test(query);
+  const price = /\bPRICE[S]?\b/.test(query);
+  const followUp = /^(?:(?:AND\s+)?(?:WHAT\s+ABOUT|HOW\s+ABOUT|AND)\s+)?D35[A-Z0-9]+(?:-[A-Z0-9]+)*[?.!]?\s*$/.test(query.trim());
+  const previousTopic = followUp ? previousRequest?.topic : null;
   const reply = (outcome, text, inventory = [], topic = null) => ({outcome, text, inventory, topic});
   const feet = quantity => format.format(quantity) + ' ft';
 
-  if (advice) return reply('unsupported', 'I can provide inventory facts. Which finished goods inventory would you like to check?');
-  if (raw || otherTopic) return reply('unsupported', 'I don’t have information on that request yet.');
+  if (advice) return reply('unsupported', 'I can provide operational facts. What information would you like to check?');
+  if (changeover) {
+    const pair = query.match(/\bFROM\s+(D35[A-Z0-9-]+)\s+TO\s+(D35[A-Z0-9-]+)\b/);
+    if (!pair && products.length !== 2) {
+      return reply('clarification', 'Which product are you switching from, and which product are you switching to? Use “from” and “to” to specify the direction.', [], 'changeover');
+    }
+    // “Between” does not establish a direction. Report both when values differ.
+    const [from, to] = pair ? pair.slice(1) : products;
+    const minutes = changeoverMinutes[from]?.[to];
+    const reverse = changeoverMinutes[to]?.[from];
+    if (minutes === undefined || (!pair && reverse === undefined)) {
+      return reply('unavailable', 'Changeover time for ' + from + ' and ' + to + ' is unavailable.', [], 'changeover');
+    }
+    const text = from + ' → ' + to + ': ' + minutes + ' min.';
+    return reply('answered', !pair && reverse !== minutes ? text + ' ' + to + ' → ' + from + ': ' + reverse + ' min.' : text, [], 'changeover');
+  }
+  if (raw && (cost || price)) return reply('unsupported', 'Raw material price and cost information is unavailable.');
+  if (cost || price || ['unit-cost','market-price','product-financials'].includes(previousTopic)) {
+    const fields = [];
+    if (cost || (!price && previousTopic !== 'market-price')) fields.push(['cost','Unit cost']);
+    if (price || (!cost && previousTopic !== 'unit-cost')) fields.push(['price','Market price']);
+    const topic = fields.length === 2 ? 'product-financials' : fields[0][0] === 'cost' ? 'unit-cost' : 'market-price';
+    if (!products.length) return reply('clarification', 'Which product would you like to check?', [], topic);
+    const text = products.map(product => {
+      const values = productFinancials[product];
+      return values ? product + ' — ' + fields.map(([key, label]) => label + ': $' + values[key] + '/ft').join(' · ') + '.'
+        : 'Product price and cost data for ' + product + ' are unavailable.';
+    }).join(' ');
+    return reply(products.every(product => Object.hasOwn(productFinancials, product)) ? 'answered' : 'unavailable', text, [], topic);
+  }
+  if (raw) {
+    const selected = [...new Set([...rawCodes, ...rawAliases.filter(([pattern]) => pattern.test(query)).map(([,code]) => code),
+      ...products.map(product => materials[product]).filter(Boolean)])];
+    if (!selected.length && products.length) return reply('unavailable', 'Raw material data for the requested product are unavailable.');
+    const codes = selected.length ? selected : Object.keys(state.raw);
+    const upcoming = /\b(ARRIV\w*|DELIVER\w*|RECEIPTS?|INCOMING|COMING|REPLENISH\w*)\b/.test(query);
+    const text = codes.map(code => {
+      const receipts = rawArrivals.filter(entry => entry.material === code && entry.date > dates[state.day]);
+      const expected = receipts.map(entry => feet(entry.quantityFt) + ' expected on ' + dateLabel.format(new Date(entry.date)) + '.').join(' ');
+      if (upcoming) return code + ': ' + (expected || 'No further deliveries are scheduled for this episode.');
+      const quantity = state.raw[code];
+      if (quantity === undefined) return code + ': current raw material inventory is unavailable.';
+      return code + ' raw material inventory: ' + feet(quantity) + '.' + (!quantity && expected ? ' ' + expected : '');
+    }).join(' ');
+    return reply(!upcoming && codes.some(code => !Object.hasOwn(state.raw, code)) ? 'unavailable' : 'answered', text, [], 'raw-inventory');
+  }
+  if (/\b(PRODUCTION RATE|LEAD TIME|DELIVERY|SHIPMENT|CAPACITY)\b/.test(query)) {
+    return reply('unsupported', 'I don’t have information on that request yet.');
+  }
+  const inventoryFollowUp = previousTopic === 'finished-goods-inventory';
   if (orders.length && (stock || finished)) {
     if (orders.length > 1) return reply('clarification', 'Which customer order would you like to check first?');
     const order = customerOrders.find(entry => entry.id === orders[0] && entry.arrival <= dates[state.day]);
@@ -674,7 +749,7 @@ byId('request-form').addEventListener('submit', event => {
     phase: simulation.phase,
     sequence: informationRequests.length + 1,
     question,
-    ...answerFinishedGoodsQuestion(question, simulation, informationRequests.at(-1)),
+    ...answerInformationRequest(question, simulation, informationRequests.at(-1)),
   };
   informationRequests.push(record);
   appendInformationReply(record);
