@@ -47,6 +47,8 @@ th,td{border:1px solid #d3d4d7;padding:8px;text-align:left;white-space:nowrap}
 th{background:#eeeff1}
 .week-progress [data-completed]{border-color:#537894}
 #execution-status:empty{display:none}
+.time-breakdown{margin:0;padding-inline-start:16px;list-style:none}
+#time-warning{margin:4px 0 0;color:#922717}
 .submit-actions{display:flex;gap:6px;flex-wrap:wrap}
 .numeric{text-align:right;font-variant-numeric:tabular-nums}
 .plan{display:flex;flex-direction:column;min-height:310px}
@@ -106,14 +108,21 @@ dialog::backdrop{background:#181a1e55}
     <form class="card plan" id="plan" aria-labelledby="plan-title" novalidate>
       <h2 id="plan-title">Today’s Production Plan</h2>
       <p class="plan-day"><time id="plan-date" datetime="2022-07-11">Monday, July 11</time></p>
-      <p>Available time: 9 h</p>
+      <p>Available daily production time: <span id="daily-production-time"></span></p>
       <div class="table-wrap"><table>
         <thead><tr><th scope="col">Sequence</th><th scope="col">Product</th><th scope="col">Quantity (ft)</th><th scope="col">Planned time</th><th scope="col">Actions</th></tr></thead>
         <tbody id="plan-rows"></tbody>
       </table></div>
       <button id="add" type="button">+ Add product</button>
       <p id="execution-status" role="status"></p>
-      <div class="actions"><span id="remaining" aria-live="polite">Remaining time: 9 h</span><div class="submit-actions"><button id="submit-production" type="submit" class="primary">Submit production schedule</button><button id="assign-inventory" type="button" class="primary">Prepare customer orders</button></div></div>
+      <div class="actions"><div aria-live="polite">
+        <strong id="planned-total">Total planned time · 0 h</strong>
+        <ul class="time-breakdown" id="time-breakdown">
+          <li id="planned-production">Production · 0 h</li>
+          <li id="planned-changeover" hidden></li>
+        </ul>
+        <p id="time-warning" hidden></p>
+      </div><div class="submit-actions"><button id="submit-production" type="submit" class="primary">Submit production schedule</button><button id="assign-inventory" type="button" class="primary">Prepare customer orders</button></div></div>
       <output id="plan-status" role="status"></output>
     </form>
   </div>
@@ -130,13 +139,14 @@ dialog::backdrop{background:#181a1e55}
 </dialog>
 <template id="plan-row">
   <tr><td class="sequence"></td><td><select required><option value="">Select product</option><option>D3510S4</option><option>D3550GA10</option><option>D3575GA10</option><option>D3550AL10</option><option>D3515GA</option><option>D3510GA</option></select></td>
-  <td><input required type="number" min="1" step="1"></td><td class="planned-time">—</td><td><button class="remove-row" type="button">Remove</button></td></tr>
+  <td><input required type="number" min="0" step="100"></td><td class="planned-time">—</td><td><button class="remove-row" type="button">Remove</button></td></tr>
 </template>
 <script>
 const byId = id => document.getElementById(id);
 // Episode 1 inputs supplied for V3. The raw balances use the sheet's equivalent feet.
 const dates = ['2022-07-11','2022-07-12','2022-07-13','2022-07-14','2022-07-15'];
 const dailyHours = 9;
+byId('daily-production-time').textContent = dailyHours + ' h';
 const rates = {"D3510S4": 3300, "D3550GA10": 3400, "D3575GA10": 3000, "D3515GA": 7200, "D3510GA": 7100, "D3550AL10": 2500, "D3510AL": 5400};
 const materials = {"D3510S4": "5.210S422", "D3550GA10": "5.210GA20", "D3575GA10": "5.210GA20", "D3550AL10": "5.210AL40", "D3515GA": "5.210GA20", "D3510GA": "5.210GA20", "D3510AL": "5.210AL40"};
 const customerOrders = [
@@ -206,6 +216,14 @@ const customerOrders = [
 ];
 const openingRaw = {"5.210S422": 18000, "5.210GA20": 145000};
 const openingFinished = {"D3510S4": 2500, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 300, "D3515GA": 5500, "D3510GA": 10000};
+const changeoverMinutes = {
+  D3510S4: {D3510S4:0, D3550GA10:140, D3575GA10:140, D3515GA:120, D3510GA:120, D3550AL10:140},
+  D3550GA10: {D3510S4:140, D3550GA10:0, D3575GA10:0, D3515GA:20, D3510GA:20, D3550AL10:120},
+  D3575GA10: {D3510S4:140, D3550GA10:0, D3575GA10:0, D3515GA:20, D3510GA:20, D3550AL10:120},
+  D3515GA: {D3510S4:120, D3550GA10:20, D3575GA10:20, D3515GA:0, D3510GA:0, D3550AL10:140},
+  D3510GA: {D3510S4:120, D3550GA10:20, D3575GA10:20, D3515GA:0, D3510GA:0, D3550AL10:140},
+  D3550AL10: {D3510S4:140, D3550GA10:120, D3575GA10:120, D3515GA:140, D3510GA:140, D3550AL10:0},
+};
 const hoursTolerance = 1e-9;
 const dateLabel = new Intl.DateTimeFormat('en', {weekday:'long', month:'long', day:'numeric', timeZone:'UTC'});
 const shortDate = new Intl.DateTimeFormat('en', {month:'short', day:'numeric', timeZone:'UTC'});
@@ -214,25 +232,45 @@ function openingState() {
   return {day:0, raw:{...openingRaw}, finished:{...openingFinished}, productionHistory:[]};
 }
 
+function timeProductionPlan(plan) {
+  let previousProduct;
+  return plan.map(({product, quantity}) => {
+    if (!Object.hasOwn(rates, product) || !Number.isSafeInteger(quantity) || quantity <= 0) return null;
+    const from = previousProduct;
+    previousProduct = product;
+    const minutes = !from || from === product ? 0 : changeoverMinutes[from]?.[product];
+    return {from, productionHours: quantity / rates[product], changeoverMinutes: minutes};
+  });
+}
+
 function executeProductionDay(state, plan) {
   if (state.day >= dates.length) return {errors:['Episode 1 production is complete.']};
   const errors = [];
   const demand = new Map();
-  let hours = 0;
+  let productionHours = 0;
+  let setupMinutes = 0;
+  const timings = timeProductionPlan(plan);
   for (const [index, {product, quantity}] of plan.entries()) {
-    if (!Object.hasOwn(rates, product) || !Number.isSafeInteger(quantity) || quantity <= 0) {
+    const timing = timings[index];
+    if (!timing) {
       errors.push('Row ' + (index + 1) + ': select a product and enter a positive whole number of feet.');
       continue;
     }
-    hours += quantity / rates[product];
+    productionHours += timing.productionHours;
+    if (timing.changeoverMinutes === undefined) {
+      errors.push('Changeover time is unavailable for ' + timing.from + ' → ' + product + '.');
+    } else {
+      setupMinutes += timing.changeoverMinutes;
+    }
     const material = materials[product];
     demand.set(material, (demand.get(material) ?? 0) + quantity);
     if (!Object.hasOwn(state.finished, product)) {
       errors.push('Opening finished-goods inventory is not confirmed for ' + product + '.');
     }
   }
+  const hours = productionHours + setupMinutes / 60;
   if (hours > dailyHours + hoursTolerance) {
-    errors.push('This plan exceeds today’s available production time by ' + format.format(hours - dailyHours) + ' h.');
+    errors.push('This plan exceeds today’s available production time by ' + format.format(hours - dailyHours) + ' h, including ' + format.format(setupMinutes) + ' min of changeover.');
   }
   for (const [material, required] of demand) {
     if (!Object.hasOwn(state.raw, material)) {
@@ -246,35 +284,66 @@ function executeProductionDay(state, plan) {
 
   const raw = {...state.raw};
   const finished = {...state.finished};
-  const production = plan.map(({product, quantity}) => {
+  const production = plan.map(({product, quantity}, index) => {
     const material = materials[product];
     raw[material] -= quantity;
     finished[product] += quantity;
-    return {product, material, plannedFt:quantity, actualFt:quantity, materialUsedFt:quantity, hours:quantity / rates[product]};
+    return {product, material, plannedFt:quantity, actualFt:quantity, materialUsedFt:quantity, hours:timings[index].productionHours, changeoverMinutes:timings[index].changeoverMinutes};
   });
   return {state:{day:state.day + 1, raw, finished, productionHistory:[...state.productionHistory, {
-    date:dates[state.day], hours, production, rawAfter:{...raw}, finishedAfter:{...finished},
+    date:dates[state.day], hours, productionHours, changeoverMinutes:setupMinutes, production, rawAfter:{...raw}, finishedAfter:{...finished},
   }]}};
 }
 
 let simulation = openingState();
 const rows = byId('plan-rows');
 const format = new Intl.NumberFormat('en', {maximumFractionDigits:2});
-function remainingHours() {
-  let hours = 0;
-  for (const row of rows.rows) {
-    const rate = rates[row.querySelector('select').value];
-    const quantity = row.querySelector('input').valueAsNumber;
-    const valid = rate && Number.isSafeInteger(quantity) && quantity > 0;
-    const duration = valid ? quantity / rate : 0;
-    hours += duration;
-    row.querySelector('.planned-time').textContent = valid ? format.format(duration) + ' h' : '—';
+function formatDuration(minutes) {
+  if (minutes > 0 && minutes < 1 - hoursTolerance * 60) return '<1 min';
+  const rounded = Math.round(minutes);
+  const hours = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  return [hours ? hours + ' h' : '', rest ? rest + ' min' : ''].filter(Boolean).join(' ') || '0 h';
+}
+function renderPlannedTime() {
+  const planRows = Array.from(rows.rows);
+  const timings = timeProductionPlan(planRows.map(row => ({
+    product: row.querySelector('select').value,
+    quantity: row.querySelector('input').valueAsNumber,
+  })));
+  let productionMinutes = 0;
+  let setupMinutes = 0;
+  let unknownChangeover = false;
+  for (const [index, row] of planRows.entries()) {
+    const timing = timings[index];
+    const cell = row.querySelector('.planned-time');
+    if (!timing) {
+      cell.textContent = '—';
+      continue;
+    }
+    productionMinutes += timing.productionHours * 60;
+    const minutes = timing.changeoverMinutes;
+    if (minutes === undefined) {
+      cell.textContent = 'Changeover time unavailable';
+      unknownChangeover = true;
+      continue;
+    }
+    const duration = timing.productionHours + minutes / 60;
+    setupMinutes += minutes;
+    cell.textContent = format.format(duration) + ' h' + (minutes ? ' (incl. ' + minutes + ' min changeover)' : '');
   }
-  const remaining = dailyHours - hours;
-  byId('remaining').textContent = remaining < -1e-9
-    ? 'Over available time by ' + format.format(-remaining) + ' h'
-    : 'Remaining time: ' + format.format(Math.max(0, remaining)) + ' h';
-  return remaining;
+  const totalMinutes = productionMinutes + setupMinutes;
+  const excessMinutes = totalMinutes - dailyHours * 60;
+  byId('planned-total').textContent = 'Total planned time · ' +
+    (unknownChangeover ? 'Unavailable' : formatDuration(totalMinutes));
+  byId('planned-production').textContent = 'Production · ' + formatDuration(productionMinutes);
+  const changeover = byId('planned-changeover');
+  changeover.hidden = !setupMinutes && !unknownChangeover;
+  changeover.textContent = 'Changeover · ' +
+    (unknownChangeover ? 'Unavailable' : formatDuration(setupMinutes));
+  const warning = byId('time-warning');
+  warning.hidden = excessMinutes <= hoursTolerance * 60;
+  warning.textContent = warning.hidden ? '' : 'Over daily limit by ' + formatDuration(excessMinutes);
 }
 function numberRows() {
   for (const [index, row] of Array.from(rows.rows).entries()) {
@@ -293,7 +362,7 @@ function addRow() {
     row.remove();
     if (!rows.rows.length) addRow();
     numberRows();
-    remainingHours();
+    renderPlannedTime();
     byId('plan-status').textContent = '';
     byId('add').focus();
   });
@@ -323,8 +392,13 @@ function renderProductionDay() {
   for (const id of ['add', 'submit-production']) byId(id).disabled = complete;
   if (!complete) addRow();
   byId('schedule-title').textContent = complete ? 'Episode 1 production complete' : 'Plan today’s production';
-  if (complete) byId('remaining').textContent = 'All five production days recorded.';
-  else remainingHours();
+  byId('time-breakdown').hidden = complete;
+  if (complete) {
+    byId('planned-total').textContent = 'All five production days recorded.';
+    byId('time-warning').hidden = true;
+  } else {
+    renderPlannedTime();
+  }
 }
 
 function submitProduction(plan) {
@@ -340,13 +414,14 @@ function submitProduction(plan) {
   renderProductionDay();
   byId('plan-status').textContent = '';
   byId('execution-status').textContent = dateLabel.format(new Date(day.date)) + ': ' +
-    format.format(output) + ' ft produced in ' + format.format(day.hours) + ' h.';
+    format.format(output) + ' ft produced in ' + format.format(day.productionHours) + ' h' +
+    (day.changeoverMinutes ? ', plus ' + format.format(day.changeoverMinutes) + ' min of changeover.' : '.');
 }
 
 renderProductionDay();
 byId('add').addEventListener('click', () => addRow().querySelector('select').focus());
 byId('plan').addEventListener('input', () => {
-  remainingHours();
+  renderPlannedTime();
   byId('plan-status').textContent = '';
 });
 byId('plan').addEventListener('submit', event => {
