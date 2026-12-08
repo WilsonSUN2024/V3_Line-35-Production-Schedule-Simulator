@@ -32,6 +32,11 @@ time,.muted,output{color:#50545a}
 .card{background:#fff;border:1px solid #c9cbd0;border-radius:9px;padding:17px;min-width:0}
 .request{grid-column:1/-1}
 .request form,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.request-history{margin:12px 0 0;padding:0;list-style:none}
+.request-history:empty{display:none}
+.request-history li{border-top:1px solid #dedfe2;padding:9px 0;overflow-wrap:anywhere}
+.request-history p{margin:0 0 5px}
+#assignment input[type="checkbox"]{width:auto}
 .request label{display:block;color:#50545a;margin-bottom:8px}
 .request input{flex:1;min-width:min(100%,220px);background:#f2f2f3;border-color:#e4e4e6}
 input,select,button{font:inherit;border:1px solid #aeb2ba;border-radius:5px;padding:7px 10px;color:inherit}
@@ -90,13 +95,13 @@ dialog::backdrop{background:#181a1e55}
     </ol>
   </div>
   <h1 id="schedule-title" tabindex="-1">Plan today’s production</h1>
-  <p>Choose the products, quantities, and production sequence for today.</p>
+  <p id="schedule-description">Choose the products, quantities, and production sequence for today.</p>
   <div class="workspace">
     <section class="card request" aria-labelledby="request-title">
       <h2 id="request-title">Information Request</h2>
       <label for="question">What information would you like to know?</label>
       <form id="request-form"><input id="question" placeholder="Enter your question..." required><button id="request-button" disabled>Request information</button></form>
-      <output id="request-status" role="status"></output>
+      <ol class="request-history" id="request-history" aria-label="Today’s information requests" aria-live="polite" aria-relevant="additions"></ol>
     </section>
     <section class="card" aria-labelledby="orders-title">
       <h2 id="orders-title">Customer Orders</h2>
@@ -134,8 +139,20 @@ dialog::backdrop{background:#181a1e55}
 </dialog>
 <dialog id="assignment" aria-labelledby="assignment-title">
   <h2 id="assignment-title">Prepare customer orders</h2>
-  <p>Order assignment will be available once the allocation rules are confirmed.</p>
-  <form method="dialog"><button>Close</button></form>
+  <p id="assignment-summary"></p>
+  <form id="assignment-form">
+    <div class="table-wrap" id="assignment-options" hidden><table>
+      <thead><tr><th scope="col">Prepare</th><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required (ft)</th><th scope="col">In stock (ft)</th><th scope="col">Production due date</th></tr></thead>
+      <tbody id="assignment-rows"></tbody>
+    </table></div>
+    <p id="assignment-selection"></p>
+    <output id="assignment-status" role="status"></output>
+    <div class="submit-actions">
+      <button type="submit" class="primary" id="confirm-assignment" disabled>Confirm order preparation</button>
+      <button type="button" id="skip-assignment">Skip order preparation</button>
+      <button type="button" id="close-assignment">Back</button>
+    </div>
+  </form>
 </dialog>
 <template id="plan-row">
   <tr><td class="sequence"></td><td><select required><option value="">Select product</option><option>D3510S4</option><option>D3550GA10</option><option>D3575GA10</option><option>D3550AL10</option><option>D3515GA</option><option>D3510GA</option></select></td>
@@ -229,7 +246,7 @@ const dateLabel = new Intl.DateTimeFormat('en', {weekday:'long', month:'long', d
 const shortDate = new Intl.DateTimeFormat('en', {month:'short', day:'numeric', timeZone:'UTC'});
 
 function openingState() {
-  return {day:0, raw:{...openingRaw}, finished:{...openingFinished}, productionHistory:[]};
+  return {day:0, phase:'production', raw:{...openingRaw}, finished:{...openingFinished}, preparedOrders:{}, productionHistory:[]};
 }
 
 function timeProductionPlan(plan) {
@@ -244,7 +261,7 @@ function timeProductionPlan(plan) {
 }
 
 function executeProductionDay(state, plan) {
-  if (state.day >= dates.length) return {errors:['Episode 1 production is complete.']};
+  if (state.day >= dates.length || state.phase !== 'production') return {errors:['Production is closed for the current day.']};
   const errors = [];
   const demand = new Map();
   let productionHours = 0;
@@ -290,12 +307,42 @@ function executeProductionDay(state, plan) {
     finished[product] += quantity;
     return {product, material, plannedFt:quantity, actualFt:quantity, materialUsedFt:quantity, hours:timings[index].productionHours, changeoverMinutes:timings[index].changeoverMinutes};
   });
-  return {state:{day:state.day + 1, raw, finished, productionHistory:[...state.productionHistory, {
+  return {state:{...state, phase:'preparation', raw, finished, productionHistory:[...state.productionHistory, {
     date:dates[state.day], hours, productionHours, changeoverMinutes:setupMinutes, production, rawAfter:{...raw}, finishedAfter:{...finished},
   }]}};
 }
 
+function eligibleOrders(state) {
+  return customerOrders.filter(order => order.arrival <= dates[state.day] &&
+    !Object.hasOwn(state.preparedOrders, order.id) &&
+    state.finished[order.product] >= order.quantity);
+}
+
+function prepareOrders(state, orderIds) {
+  if (state.phase !== 'preparation' || state.day >= dates.length) {
+    return {error:'Submit today’s production schedule before preparing orders.'};
+  }
+  const available = new Map(eligibleOrders(state).map(order => [order.id, order]));
+  const finished = {...state.finished};
+  const preparedOrders = {...state.preparedOrders};
+  const selections = [];
+  for (const id of orderIds) {
+    if (!available.has(id) || Object.hasOwn(preparedOrders, id)) {
+      return {error:'Order ' + id + ' is unavailable for preparation.'};
+    }
+    const order = available.get(id);
+    if (finished[order.product] < order.quantity) {
+      return {error:'The selected orders exceed finished goods inventory for ' + order.product + '.'};
+    }
+    finished[order.product] -= order.quantity;
+    preparedOrders[id] = dates[state.day];
+    selections.push(id);
+  }
+  return {finished, preparedOrders, selections};
+}
+
 let simulation = openingState();
+let informationRequests = [];
 const rows = byId('plan-rows');
 const format = new Intl.NumberFormat('en', {maximumFractionDigits:2});
 function formatDuration(minutes) {
@@ -388,10 +435,17 @@ function renderProductionDay() {
       format.format(order.quantity), shortDate.format(new Date(order.due))]) row.insertCell().textContent = value;
     row.cells[3].className = 'numeric';
   }
+  requestHistory.replaceChildren();
+  questionInput.value = '';
+  questionInput.disabled = complete;
+  requestButton.disabled = true;
   rows.replaceChildren();
   for (const id of ['add', 'submit-production']) byId(id).disabled = complete;
+  byId('assign-inventory').disabled = true;
   if (!complete) addRow();
-  byId('schedule-title').textContent = complete ? 'Episode 1 production complete' : 'Plan today’s production';
+  byId('schedule-title').textContent = complete ? 'Episode 1 complete' : 'Plan today’s production';
+  byId('schedule-description').hidden = complete;
+  byId('schedule-description').textContent = 'Choose the products, quantities, and production sequence for today.';
   byId('time-breakdown').hidden = complete;
   if (complete) {
     byId('planned-total').textContent = 'All five production days recorded.';
@@ -410,15 +464,24 @@ function submitProduction(plan) {
   }
   simulation = result.state;
   const day = simulation.productionHistory.at(-1);
+  day.informationRequests = informationRequests;
   const output = day.production.reduce((total, entry) => total + entry.actualFt, 0);
-  renderProductionDay();
-  byId('plan-status').textContent = '';
+  for (const control of rows.querySelectorAll('select, input, button')) control.disabled = true;
+  byId('add').disabled = true;
+  byId('submit-production').disabled = true;
+  byId('assign-inventory').disabled = false;
+  byId('schedule-title').textContent = 'Prepare today’s customer orders';
+  byId('schedule-description').textContent = 'Choose which orders to prepare with the finished goods available.';
+  const eligibleCount = eligibleOrders(simulation).length;
+  byId('plan-status').textContent = eligibleCount
+    ? eligibleCount + (eligibleCount === 1 ? ' order has' : ' orders have') + ' enough stock to be prepared individually. Open Prepare customer orders to make your decision.'
+    : 'No orders have enough finished goods to be prepared. Open Prepare customer orders to confirm today’s decision.';
+  byId('assign-inventory').focus();
   byId('execution-status').textContent = dateLabel.format(new Date(day.date)) + ': ' +
     format.format(output) + ' ft produced in ' + format.format(day.productionHours) + ' h' +
     (day.changeoverMinutes ? ', plus ' + format.format(day.changeoverMinutes) + ' min of changeover.' : '.');
 }
 
-renderProductionDay();
 byId('add').addEventListener('click', () => addRow().querySelector('select').focus());
 byId('plan').addEventListener('input', () => {
   renderPlannedTime();
@@ -426,6 +489,7 @@ byId('plan').addEventListener('input', () => {
 });
 byId('plan').addEventListener('submit', event => {
   event.preventDefault();
+  if (simulation.phase !== 'production' || simulation.day >= dates.length) return;
   const draft = Array.from(rows.rows, row => {
     const input = row.querySelector('input');
     return { product: row.querySelector('select').value, quantity: input.valueAsNumber,
@@ -437,17 +501,180 @@ byId('plan').addEventListener('submit', event => {
   }
   submitProduction(draft);
 });
-byId('assign-inventory').addEventListener('click', () => byId('assignment').showModal());
-byId('question').addEventListener('input', event => {
-  byId('request-button').disabled = !event.target.value.trim();
-  byId('request-status').textContent = '';
+const assignmentDialog = byId('assignment');
+const assignmentRows = byId('assignment-rows');
+const assignmentForm = byId('assignment-form');
+function selectedOrderIds() {
+  return Array.from(assignmentRows.querySelectorAll('input:checked'), input => input.value);
+}
+function updateAssignmentSelection() {
+  const selected = selectedOrderIds();
+  const result = prepareOrders(simulation, selected);
+  byId('assignment-status').textContent = result.error ?? '';
+  byId('confirm-assignment').disabled = !selected.length || Boolean(result.error);
+  byId('skip-assignment').disabled = selected.length > 0;
+}
+byId('assign-inventory').addEventListener('click', () => {
+  if (simulation.phase !== 'preparation' || simulation.day >= dates.length) return;
+  const orders = eligibleOrders(simulation);
+  byId('assignment-options').hidden = !orders.length;
+  byId('assignment-summary').textContent = orders.length
+    ? 'Each order below can be covered on its own by current stock. Select the orders to prepare today.'
+    : 'No customer orders have enough finished goods to be prepared today.';
+  byId('assignment-selection').textContent = orders.length
+    ? 'Orders for the same product draw from the same inventory.' : '';
+  assignmentRows.replaceChildren();
+  for (const order of orders) {
+    const row = assignmentRows.insertRow();
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = order.id;
+    input.setAttribute('aria-label', 'Prepare ' + order.id);
+    row.insertCell().append(input);
+    for (const value of [order.id, order.product, format.format(order.quantity),
+      format.format(simulation.finished[order.product]), shortDate.format(new Date(order.due))]) {
+      row.insertCell().textContent = value;
+    }
+  }
+  updateAssignmentSelection();
+  assignmentDialog.showModal();
+});
+assignmentForm.addEventListener('change', updateAssignmentSelection);
+byId('close-assignment').addEventListener('click', () => assignmentDialog.close());
+function finishPreparation(orderIds) {
+  const result = prepareOrders(simulation, orderIds);
+  if (result.error) {
+    byId('assignment-status').textContent = result.error;
+    return;
+  }
+  const day = simulation.productionHistory.at(-1);
+  day.preparedOrderIds = result.selections;
+  day.finishedAfterPreparation = {...result.finished};
+  simulation = {...simulation, day:simulation.day + 1, phase:'production',
+    finished:result.finished, preparedOrders:result.preparedOrders};
+  informationRequests = [];
+  assignmentDialog.close();
+  renderProductionDay();
+  byId('plan-status').textContent = result.selections.length
+    ? 'Orders prepared on ' + shortDate.format(new Date(day.date)) + ': ' + result.selections.join(', ') + '.'
+    : 'No orders prepared on ' + shortDate.format(new Date(day.date)) + '.';
+  byId('schedule-title').focus();
+}
+assignmentForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const selected = selectedOrderIds();
+  if (selected.length) finishPreparation(selected);
+});
+byId('skip-assignment').addEventListener('click', () => {
+  if (!selectedOrderIds().length) finishPreparation([]);
+});
+const questionInput = byId('question');
+const requestButton = byId('request-button');
+const requestHistory = byId('request-history');
+
+function answerFinishedGoodsQuestion(question, state, previousRequest) {
+  const query = question.toUpperCase();
+  const orders = [...new Set(query.match(/\bCO\s*\d+\b/g) ?? [])].map(code => code.replace(/\s/g, ''));
+  const products = [...new Set(query.match(/\bD35[A-Z0-9]+(?:-[A-Z0-9]+)*\b/g) ?? [])];
+  const stock = /\b(INVENTORY|STOCK|ON HAND|AVAILABLE|ENOUGH|HOW MUCH|HOW MANY|HAVE|QUANTITY|QUANTITIES)\b/.test(query);
+  const finished = /\b(FINISHED GOODS?|FINISHED PRODUCTS?|FG)\b/.test(query);
+  const raw = /\b(RAW MATERIALS?|COILS?|ALUMINUM|STEEL)\b|\b5\.210[A-Z0-9]+/.test(query);
+  const advice = /\b(WHAT SHOULD|WHICH SHOULD|SHOULD I|SHOULD WE|RECOMMEND|PRIORITIZE|BEST PLAN)\b/.test(query);
+  const otherTopic = /\b(PRODUCTION RATE|CHANGEOVER|LEAD TIME|DELIVERY|SHIPMENT|COST|PRICE|CAPACITY|SETUP TIME)\b/.test(query);
+  const inventoryFollowUp = previousRequest?.topic === 'finished-goods-inventory' &&
+    /^(?:AND\s+)?(?:WHAT\s+ABOUT|HOW\s+ABOUT|AND)\s+D35[A-Z0-9]+(?:-[A-Z0-9]+)*[?.!]?\s*$/.test(query.trim());
+  const reply = (outcome, text, inventory = [], topic = null) => ({outcome, text, inventory, topic});
+  const feet = quantity => format.format(quantity) + ' ft';
+
+  if (advice) return reply('unsupported', 'I can provide inventory facts. Which finished goods inventory would you like to check?');
+  if (raw || otherTopic) return reply('unsupported', 'I don’t have information on that request yet.');
+  if (orders.length && (stock || finished)) {
+    if (orders.length > 1) return reply('clarification', 'Which customer order would you like to check first?');
+    const order = customerOrders.find(entry => entry.id === orders[0] && entry.arrival <= dates[state.day]);
+    if (!order) return reply('unavailable', 'That customer order is unavailable today.');
+    if (Object.hasOwn(state.preparedOrders, order.id)) return reply('answered', order.id + ' has already been prepared.');
+    if (products.length && (products.length > 1 || products[0] !== order.product)) {
+      return reply('clarification', 'Which product or customer order would you like to check?');
+    }
+    if (!Object.hasOwn(state.finished, order.product)) {
+      return reply('unavailable', 'Finished goods inventory for ' + order.product + ' is unavailable.');
+    }
+    const quantity = state.finished[order.product];
+    const shortage = order.quantity - quantity;
+    return reply('answered', order.id + ' requires ' + feet(order.quantity) + ' of ' + order.product +
+      '. Current stock is ' + feet(quantity) + '. ' +
+      (shortage > 0 ? 'Current stock is ' + feet(shortage) + ' short of the order quantity.' :
+        'Current stock covers the order quantity.'));
+  }
+  if (products.length && (stock || finished || inventoryFollowUp || query.trim() === products[0])) {
+    const text = products.map(product => Object.hasOwn(state.finished, product)
+      ? product + ' finished goods inventory: ' + feet(state.finished[product]) + '.'
+      : 'Finished goods inventory for ' + product + ' is unavailable.').join(' ');
+    return reply(products.every(product => Object.hasOwn(state.finished, product)) ? 'answered' : 'unavailable', text, [], 'finished-goods-inventory');
+  }
+  if (finished) {
+    const inventory = Object.entries(state.finished).filter(([, quantity]) => quantity > 0)
+      .map(([product, quantityFt]) => ({product, quantityFt}));
+    return reply('answered', inventory.length ? 'Finished goods currently in stock' : 'There are no finished goods in stock.', inventory, 'finished-goods-inventory');
+  }
+  if (stock) return reply('clarification', 'Are you asking about finished goods or raw materials?');
+  return reply('unsupported', 'I don’t have information on that request yet.');
+}
+
+function appendInformationReply(record) {
+  const item = document.createElement('li');
+  const question = document.createElement('p');
+  question.textContent = 'You: ' + record.question;
+  const answer = document.createElement('p');
+  answer.textContent = record.text;
+  item.append(question, answer);
+  if (record.inventory.length) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'table-wrap';
+    const table = document.createElement('table');
+    table.setAttribute('aria-label', 'Finished goods currently in stock');
+    const header = table.createTHead().insertRow();
+    for (const label of ['Product', 'In stock (ft)']) {
+      const cell = document.createElement('th');
+      cell.scope = 'col';
+      cell.textContent = label;
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const {product, quantityFt} of record.inventory) {
+      const row = body.insertRow();
+      row.insertCell().textContent = product;
+      row.insertCell().textContent = format.format(quantityFt);
+      row.cells[1].className = 'numeric';
+    }
+    wrapper.append(table);
+    item.append(wrapper);
+  }
+  requestHistory.append(item);
+}
+
+questionInput.addEventListener('input', () => {
+  requestButton.disabled = !questionInput.value.trim();
 });
 byId('request-form').addEventListener('submit', event => {
   event.preventDefault();
-  if (byId('question').value.trim()) {
-    byId('request-status').textContent = 'Information responses are not connected in this interface preview.';
-  }
+  const question = questionInput.value;
+  if (!question.trim() || simulation.day >= dates.length) return;
+  const record = {
+    episode: 1,
+    date: dates[simulation.day],
+    phase: simulation.phase,
+    sequence: informationRequests.length + 1,
+    question,
+    ...answerFinishedGoodsQuestion(question, simulation, informationRequests.at(-1)),
+  };
+  informationRequests.push(record);
+  appendInformationReply(record);
+  questionInput.value = '';
+  requestButton.disabled = true;
+  questionInput.focus();
 });
+renderProductionDay();
 const welcomeContent = byId('welcome-content');
 const helpContent = byId('help-content');
 helpContent.replaceChildren(...Array.from(welcomeContent.children, element => element.cloneNode(true)));
