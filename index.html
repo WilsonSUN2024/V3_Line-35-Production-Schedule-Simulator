@@ -76,6 +76,9 @@ th{background:#eeeff1}
 .plan-buttons{display:flex;gap:8px;flex-wrap:wrap;align-self:flex-start}
 .pm-row td{background:#f4f6f9}
 #execution-status.breakdown{color:#922717;font-weight:600}
+#execution-status.notice{color:#103668;font-weight:600}
+.customer-orders tr[data-new] td{background:#e8f0fb;border-color:#c5d5ec}
+.customer-orders tr[data-new] .order-status{color:#103668;font-weight:700}
 output:not(:empty){display:block;margin-top:8px}
 .performance-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
 .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0}
@@ -87,6 +90,15 @@ output:not(:empty){display:block;margin-top:8px}
 .profit-breakdown th{background:none;font-weight:400;white-space:normal}
 .profit-breakdown tr:last-child>*{font-weight:700}
 .performance-card .start-row{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:8px}
+.summary-card{max-width:1100px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
+.summary-episode{border-top:1px solid #dedfe2;margin-top:24px;padding-top:18px}
+.summary-episode h2{margin-bottom:4px}
+.summary-facts{margin:10px 0;padding-inline-start:20px}
+.summary-facts li{margin-bottom:4px}
+.summary-card details{margin:10px 0}
+.summary-card summary{cursor:pointer;font-weight:600;color:#123d75}
+.summary-card td{white-space:normal;vertical-align:top}
+.summary-card .divider td{background:#fdf3e7;color:#7a4a10;font-weight:600}
 dialog{width:min(860px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #c9cbd0;border-radius:9px;padding:24px}
 dialog::backdrop{background:#181a1e55}
 @media(max-width:760px){nav,main{padding-left:16px;padding-right:16px}.workspace,.metrics{grid-template-columns:1fr}nav{flex-wrap:wrap;padding-top:10px;padding-bottom:10px}nav div{gap:12px}}
@@ -194,6 +206,22 @@ dialog::backdrop{background:#181a1e55}
       <div class="submit-actions"><button type="button" id="download-csv">Download CSV</button><button type="button" id="download-json">Download JSON</button></div>
     </section>
     <div class="start-row"><span class="muted" id="next-episode-note">Episode 2 is not available yet.</span><button class="primary" id="start-next-episode" type="button" disabled>Start Episode 2</button></div>
+  </article>
+</main>
+<main id="summary" hidden>
+  <article class="card summary-card" aria-labelledby="summary-title">
+    <h1 id="summary-title" tabindex="-1">Your results across the four episodes</h1>
+    <p class="muted">A record of your outcomes, information requests and decisions in each episode.</p>
+    <div class="table-wrap"><table aria-label="Results by episode">
+      <thead><tr><th scope="col">Episode</th><th scope="col">What changed</th><th scope="col">On-time preparation rate</th><th scope="col" class="numeric">Episode profit</th><th scope="col" class="numeric">Information requests</th></tr></thead>
+      <tbody id="summary-overview"></tbody>
+    </table></div>
+    <div id="summary-episodes"></div>
+    <section class="data-export" aria-labelledby="summary-export-title">
+      <h2 id="summary-export-title">Summary data</h2>
+      <p id="summary-export-status"></p>
+      <div class="submit-actions"><button type="button" id="download-summary">Download summary CSV</button></div>
+    </section>
   </article>
 </main>
 <dialog id="help" aria-labelledby="help-title">
@@ -375,8 +403,40 @@ const episodes = [
   {...episode1, number:3,
     rawArrivals:episode1.rawArrivals.map(entry => entry.material === '5.210S422' ? {...entry, date:'2022-07-15', originalDate:entry.date} : entry),
     machineSettings:{...episode1.machineSettings, openingProducedSincePm:{...episode1.machineSettings.openingProducedSincePm}}},
+  // Episode 4: Episode 1 plus two new orders that arrive on Wednesday and are announced. Together they need more
+  // time than is left in the week, so participants must decide which order to give up.
+  {...episode1, number:4,
+    customerOrders:[...episode1.customerOrders,
+      {id:'CO010', product:'D3550GA10', quantity:24000, arrival:'2022-07-13', due:'2022-07-14', announced:true},
+      {id:'CO011', product:'D3575GA10', quantity:30000, arrival:'2022-07-13', due:'2022-07-15', announced:true}],
+    machineSettings:{...episode1.machineSettings, openingProducedSincePm:{...episode1.machineSettings.openingProducedSincePm}}},
 ];
 const totalEpisodes = 4;
+// How each episode differs, for the summary page. "start" finds the moment the change took effect in the event
+// log; "related" picks the information requests that concern it.
+const machineTopics = ['machine-status', 'breakdown-probability', 'preventive-maintenance', 'breakdown-repair', 'machine-costs'];
+const disruptions = {
+  1:{label:'No disruption (baseline week)', start:() => null},
+  2:{label:'Flying Saw breakdown on Tuesday; line down Tuesday and Wednesday', subject:'the machines or the breakdown',
+    start:events => events.find(event => event.type === 'production_submitted' && event.breakdownMachine),
+    related:event => machineTopics.includes(event.topic) || event.topic === 'production-time'},
+  3:{label:'Stainless coil delivery delayed from Wednesday to Friday (not announced)', subject:'raw material or deliveries',
+    start:events => events.find(event => event.type === 'day_start' && event.date === '2022-07-13'),
+    related:event => event.topic === 'raw-inventory' || /STAINLESS|S422|DELIVER|ARRIV/i.test(event.question ?? '')},
+  4:{label:'Two new orders (CO010, CO011) arrived on Wednesday', subject:'customer orders',
+    start:events => events.find(event => event.type === 'orders_arrived'),
+    related:event => event.topic === 'customer-orders' || /CO0?1[01]\b/i.test(event.question ?? '')},
+};
+const topicLabels = {
+  'finished-goods-inventory':'Finished goods', 'raw-inventory':'Raw material', 'customer-orders':'Customer orders',
+  'changeover':'Changeover', 'production-rate':'Production rate', 'production-time':'Production time',
+  'unit-cost':'Prices and costs', 'market-price':'Prices and costs', 'product-financials':'Prices and costs',
+  'material-mapping':'Products and materials', 'order-stock':'Orders and stock', 'penalty':'Late penalty', 'profit-rule':'Scoring rules',
+  'timeliness-rule':'Scoring rules', 'results-rule':'Scoring rules', 'machine-status':'Machines',
+  'breakdown-probability':'Machines', 'preventive-maintenance':'Machines', 'breakdown-repair':'Machines', 'machine-costs':'Machines',
+};
+// Completed episodes, kept for the summary page.
+const episodeArchive = [];
 function loadEpisode(index) {
   const episode = episodes[index];
   ({dates, customerOrders, openingRaw, rawArrivals, openingFinished} = episode);
@@ -594,6 +654,8 @@ function logEvent(type, detail = {}) {
     episode:episodeNumber, date:dates[Math.min(simulation.day, dates.length - 1)],
     phase:complete ? 'complete' : simulation.phase, type, ...detail});
 }
+// Announced orders that arrive on the current day.
+const newOrdersToday = () => customerOrders.filter(order => order.announced && order.arrival === dates[simulation.day]);
 // When production resumes after the current or most recent downtime.
 function resumeText(state) {
   if (!state.downDays.length) return '';
@@ -728,10 +790,13 @@ function renderProductionDay() {
       format.format(order.quantity), shortDate.format(new Date(order.due))]) row.insertCell().textContent = value;
     row.cells[3].className = 'numeric';
     const prepared = Object.hasOwn(simulation.preparedOrders, order.id);
+    // An announced order is marked New on the day it arrives.
+    const isNew = Boolean(!prepared && order.announced && order.arrival === date && !complete);
     row.toggleAttribute('data-prepared', prepared);
+    row.toggleAttribute('data-new', isNew);
     const status = row.insertCell();
     status.className = 'order-status';
-    status.textContent = prepared ? 'Prepared' : 'Open';
+    status.textContent = prepared ? 'Prepared' : isNew ? 'New' : 'Open';
   }
   requestHistory.replaceChildren();
   questionInput.value = '';
@@ -743,6 +808,14 @@ function renderProductionDay() {
   byId('assign-inventory').disabled = true;
   if (!complete) addRow();
   byId('submit-production').textContent = lineDown ? 'Confirm no production today' : 'Submit production schedule';
+  const arrivedToday = complete ? [] : newOrdersToday();
+  if (arrivedToday.length) {
+    const status = byId('execution-status');
+    status.classList.remove('breakdown');
+    status.classList.add('notice');
+    status.textContent = dateLabel.format(new Date(date)) + ': ' + arrivedToday.length + ' new customer ' + (arrivedToday.length === 1 ? 'order' : 'orders') + ' arrived today: ' +
+      arrivedToday.map(order => order.id + ' (' + format.format(order.quantity) + ' ft of ' + order.product + ', due ' + dateLabel.format(new Date(order.due)) + ')').join('; ') + '.';
+  }
   byId('daily-production-time').textContent = lineDown ? '0 h (the line is down for repairs)' : dailyHours + ' h';
   if (lineDown) {
     // The line is down: the plan is locked and the participant confirms a day without production.
@@ -803,6 +876,7 @@ function submitProduction(plan, pmMachines = []) {
   const maintenanceText = day.preventiveMaintenance.length ? ' Preventive maintenance completed: ' +
     day.preventiveMaintenance.map(name => name + ' ($' + machineByName[name].pmCost + ')').join(', ') + '.' : '';
   const status = byId('execution-status');
+  status.classList.remove('notice');
   status.classList.toggle('breakdown', Boolean(day.breakdown || day.lineDown));
   status.textContent = day.lineDown
     ? dateLabel.format(new Date(day.date)) + ': the line was down for repairs. No production today. ' + resumeText(simulation)
@@ -931,7 +1005,7 @@ function episodeJson() {
   return JSON.stringify({participantId, episode:episodeNumber,
     startedAt:episodeStartedAt?.toISOString() ?? null, completedAt:episodeCompletedAt?.toISOString() ?? null,
     exportedAt:new Date().toISOString(), userAgent:navigator.userAgent,
-    rawMaterialDeliveries:rawArrivals,
+    customerOrders, rawMaterialDeliveries:rawArrivals,
     machineSettings:{machines, pmHours, breakdownBands:breakdownBands.map(band => ({below:Number.isFinite(band.below) ? band.below : null, probability:band.probability})),
       ...episodeMachineSettings},
     results:simulation.results ?? null, days:simulation.productionHistory, events:eventLog}, null, 2);
@@ -957,6 +1031,10 @@ function exportEpisodeData() {
 }
 // Start the next episode: a fresh week with the same participant ID.
 byId('start-next-episode').addEventListener('click', () => {
+  if (episodeNumber >= totalEpisodes) {
+    showSummary();
+    return;
+  }
   const index = episodes.findIndex(episode => episode.number === episodeNumber + 1);
   if (index < 0) return;
   loadEpisode(index);
@@ -979,14 +1057,198 @@ byId('start-next-episode').addEventListener('click', () => {
 });
 byId('download-csv').addEventListener('click', () => downloadFile(exportFileName('csv'), episodeCsv(), 'text/csv;charset=utf-8'));
 byId('download-json').addEventListener('click', () => downloadFile(exportFileName('json'), episodeJson(), 'application/json'));
+// ---------------------------------------------------------------- Summary of all episodes
+const clock = seconds => {
+  const total = Math.max(0, Math.round(seconds));
+  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+};
+const span = seconds => {
+  const total = Math.max(0, Math.round(seconds));
+  return total < 60 ? total + ' s' : Math.floor(total / 60) + ' min ' + (total % 60) + ' s';
+};
+const weekday = date => new Intl.DateTimeFormat('en', {weekday:'long', timeZone:'UTC'}).format(new Date(date));
+// Facts and tables derived from one archived episode.
+function analyzeEpisode(entry) {
+  const disruption = disruptions[entry.number] ?? {label:'—', start:() => null};
+  const requests = entry.events.filter(event => event.type === 'information_request');
+  const dayOf = date => entry.days.find(day => day.date === date);
+  const start = disruption.start(entry.events);
+  const after = start ? requests.filter(event => event.sequence > start.sequence) : [];
+  const firstAfter = after[0];
+  const firstRelated = after.find(event => disruption.related?.(event));
+  const orders = entry.customerOrders.filter(order => order.due <= entry.dates.at(-1));
+  const onTime = [], late = [], unprepared = [];
+  for (const order of orders) {
+    const prepared = entry.preparedOrders[order.id];
+    if (!prepared) unprepared.push(order.id);
+    else if (prepared > order.due) late.push(order.id + ' (' + daysBetween(order.due, prepared) + (daysBetween(order.due, prepared) === 1 ? ' day' : ' days') + ' late)');
+    else onTime.push(order.id);
+  }
+  const beforeProduction = requests.filter(event => event.phase === 'production').length;
+  const facts = [];
+  facts.push(requests.length
+    ? 'You made ' + requests.length + (requests.length === 1 ? ' information request' : ' information requests') + ': ' + beforeProduction +
+      ' before submitting the day’s production plan and ' + (requests.length - beforeProduction) + ' while preparing customer orders.'
+    : 'You made no information requests in this episode.');
+  if (requests.length) facts.push('Your first request was on ' + weekday(requests[0].date) + ', ' + span(requests[0].elapsedSeconds) +
+    ' after the episode started: “' + requests[0].question + '”.');
+  if (start) {
+    facts.push('The change took effect on ' + weekday(start.date) + ', ' + span(start.elapsedSeconds) + ' into the episode.');
+    facts.push(firstAfter
+      ? 'Your first request after it was on ' + weekday(firstAfter.date) + ', ' + span(firstAfter.elapsedSeconds - start.elapsedSeconds) + ' later: “' + firstAfter.question + '”.'
+      : 'You made no information requests after it.');
+    facts.push(firstRelated
+      ? 'Your first request about ' + disruption.subject + ' after it was on ' + weekday(firstRelated.date) + ', ' +
+        span(firstRelated.elapsedSeconds - start.elapsedSeconds) + ' later: “' + firstRelated.question + '”. In total, ' +
+        after.filter(event => disruption.related(event)).length + ' of your requests after it concerned ' + disruption.subject + '.'
+      : 'You made no requests about ' + disruption.subject + ' after it.');
+  }
+  facts.push('Orders due this week: ' + orders.length + '. Prepared on time: ' + (onTime.join(', ') || 'none') + '. Prepared late: ' +
+    (late.join(', ') || 'none') + '. Not prepared: ' + (unprepared.join(', ') || 'none') + '.');
+  const pmDays = entry.days.filter(day => day.preventiveMaintenance?.length);
+  facts.push('Preventive maintenance: ' + (pmDays.length ? pmDays.map(day => weekday(day.date) + ' (' + day.preventiveMaintenance.join(', ') + ')').join('; ') : 'none') +
+    '. Breakdowns: ' + (entry.days.filter(day => day.breakdown).map(day => day.breakdown.machine + ' on ' + weekday(day.date)).join('; ') || 'none') + '.');
+  // Request sequence, with a marker where the change took effect.
+  const sequence = [];
+  for (const [index, event] of requests.entries()) {
+    if (start && event.sequence > start.sequence && (index === 0 || requests[index - 1].sequence < start.sequence)) sequence.push({divider:true});
+    const day = dayOf(event.date);
+    sequence.push({number:index + 1, day:weekday(event.date), time:clock(event.elapsedSeconds),
+      stage:(event.phase === 'production' ? 'Before production plan' : 'Preparing orders') + (day?.lineDown ? ' (line down)' : ''),
+      question:event.question, topic:topicLabels[event.topic] ?? (event.outcome === 'answered' ? '—' : 'Not recognized'),
+      outcome:event.outcome === 'answered' ? 'Answered' : event.outcome === 'clarification' ? 'Asked to clarify' :
+        event.outcome === 'unavailable' ? 'Unavailable' : 'Not answered'});
+  }
+  if (start && !after.length) sequence.push({divider:true});
+  // Daily decisions.
+  const daily = entry.dates.map(date => {
+    const day = dayOf(date) ?? {};
+    const events = [];
+    if (day.breakdown) events.push(day.breakdown.machine + ' breakdown');
+    if (day.lineDown) events.push('Line down');
+    const arrived = entry.customerOrders.filter(order => order.announced && order.arrival === date);
+    if (arrived.length) events.push('New orders: ' + arrived.map(order => order.id).join(', '));
+    const delivered = entry.rawArrivals.filter(arrival => arrival.date === date).map(arrival => arrival.material);
+    if (delivered.length) events.push('Delivered: ' + delivered.join(', '));
+    const delayed = entry.rawArrivals.filter(arrival => arrival.originalDate === date).map(arrival => arrival.material);
+    if (delayed.length) events.push('Expected but delayed: ' + delayed.join(', '));
+    return {day:weekday(date),
+      production:day.lineDown ? 'None (line down)' : day.production?.length ? day.production.map(run => run.product + ' ' + format.format(run.plannedFt) + ' ft').join(', ') +
+        (day.breakdown ? ' — lost to breakdown' : '') : 'None',
+      hours:day.hours ? formatDuration(day.hours * 60) : '0 h',
+      pm:day.preventiveMaintenance?.join(', ') || '—',
+      events:events.join('; ') || '—',
+      prepared:day.preparedOrderIds?.join(', ') || '—'};
+  });
+  const relatedCount = start ? after.filter(event => disruption.related?.(event)).length : '';
+  return {disruption, requests, beforeProduction, facts, sequence, daily, onTime, late, unprepared, start, firstAfter, firstRelated, relatedCount};
+}
+function appendTable(container, caption, headers, rows) {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = caption;
+  const wrap = document.createElement('div');
+  wrap.className = 'table-wrap';
+  const table = document.createElement('table');
+  table.setAttribute('aria-label', caption);
+  const head = table.createTHead().insertRow();
+  for (const label of headers) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = label;
+    head.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    if (row.divider) {
+      tr.className = 'divider';
+      const cell = tr.insertCell();
+      cell.colSpan = headers.length;
+      cell.textContent = row.text;
+      continue;
+    }
+    for (const value of row) tr.insertCell().textContent = value;
+  }
+  wrap.append(table);
+  details.append(summary, wrap);
+  container.append(details);
+}
+function showSummary() {
+  const overview = byId('summary-overview');
+  overview.replaceChildren();
+  const sections = byId('summary-episodes');
+  sections.replaceChildren();
+  for (const entry of episodeArchive) {
+    const analysis = analyzeEpisode(entry);
+    const row = overview.insertRow();
+    for (const value of ['Episode ' + entry.number, analysis.disruption.label,
+      percent.format(entry.results.onTimePreparationRate ?? 0) + ' (' + entry.results.onTimeCount + ' of ' + entry.results.dueInEpisodeCount + ')',
+      currency.format(entry.results.profit), String(analysis.requests.length)]) row.insertCell().textContent = value;
+    row.cells[3].className = row.cells[4].className = 'numeric';
+    const section = document.createElement('section');
+    section.className = 'summary-episode';
+    const heading = document.createElement('h2');
+    heading.textContent = 'Episode ' + entry.number;
+    const label = document.createElement('p');
+    label.className = 'muted';
+    label.textContent = analysis.disruption.label;
+    const list = document.createElement('ul');
+    list.className = 'summary-facts';
+    for (const fact of analysis.facts) {
+      const item = document.createElement('li');
+      item.textContent = fact;
+      list.append(item);
+    }
+    section.append(heading, label, list);
+    const dividerText = '— ' + analysis.disruption.label + ' —';
+    appendTable(section, 'Information request sequence (' + analysis.requests.length + ')',
+      ['#', 'Day', 'Time into episode', 'Stage', 'Question', 'Topic', 'Result'],
+      analysis.sequence.map(item => item.divider ? {divider:true, text:dividerText} :
+        [item.number, item.day, item.time, item.stage, item.question, item.topic, item.outcome]));
+    appendTable(section, 'Daily decisions', ['Day', 'Production planned', 'Planned time', 'Preventive maintenance', 'Events', 'Orders prepared'],
+      analysis.daily.map(day => [day.day, day.production, day.hours, day.pm, day.events, day.prepared]));
+    sections.append(section);
+  }
+  byId('performance').hidden = true;
+  byId('summary').hidden = false;
+  downloadFile(summaryFileName(), summaryCsv(), 'text/csv;charset=utf-8');
+  byId('summary-export-status').textContent = 'A summary of all episodes was downloaded as ' + summaryFileName() + '. If it did not download, use the button below.';
+  byId('summary-title').focus();
+}
+const summaryFileName = () => 'Line35_' + (participantId.replace(/[^A-Za-z0-9_-]+/g, '_') || 'participant') + '_Summary.csv';
+// One row per episode: outcomes, request counts and timing, and decisions.
+function summaryCsv() {
+  const columns = ['participant_id', 'episode', 'disruption', 'on_time_count', 'due_count', 'on_time_rate', 'profit', 'order_profit',
+    'penalty', 'pm_cost', 'repair_cost', 'requests_total', 'requests_before_production', 'requests_while_preparing',
+    'requests_not_answered', 'first_request_seconds', 'disruption_seconds', 'first_request_after_disruption_seconds',
+    'first_related_request_after_disruption_seconds', 'related_requests_after_disruption', 'orders_on_time', 'orders_late', 'orders_not_prepared',
+    'pm_count', 'breakdowns', 'episode_seconds'];
+  const lines = [columns.join(',')];
+  for (const entry of episodeArchive) {
+    const a = analyzeEpisode(entry);
+    const r = entry.results;
+    const startSeconds = a.start?.elapsedSeconds;
+    lines.push([participantId, entry.number, a.disruption.label, r.onTimeCount, r.dueInEpisodeCount, r.onTimePreparationRate, r.profit, r.orderProfit,
+      r.penalty, r.pmCost, r.repairCost, a.requests.length, a.beforeProduction, a.requests.length - a.beforeProduction,
+      a.requests.filter(event => event.outcome !== 'answered').length, a.requests[0]?.elapsedSeconds,
+      startSeconds, a.firstAfter && startSeconds !== undefined ? Math.round((a.firstAfter.elapsedSeconds - startSeconds) * 10) / 10 : '',
+      a.firstRelated && startSeconds !== undefined ? Math.round((a.firstRelated.elapsedSeconds - startSeconds) * 10) / 10 : '',
+      a.relatedCount, a.onTime.join('; '), a.late.join('; '), a.unprepared.join('; '), r.pmCount, r.breakdownCount,
+      entry.events.at(-1)?.elapsedSeconds].map(csvCell).join(','));
+  }
+  return '﻿' + lines.join('\r\n') + '\r\n';
+}
+byId('download-summary').addEventListener('click', () => downloadFile(summaryFileName(), summaryCsv(), 'text/csv;charset=utf-8'));
 // Episode performance: the two outcome measures, with a short breakdown of profit.
 function showPerformance(results) {
   byId('performance-title').textContent = 'Episode ' + episodeNumber + ' performance';
   const next = episodes.find(episode => episode.number === episodeNumber + 1);
-  byId('start-next-episode').textContent = 'Start Episode ' + (episodeNumber + 1);
-  byId('start-next-episode').hidden = episodeNumber >= totalEpisodes;
-  byId('start-next-episode').disabled = !next;
-  byId('next-episode-note').textContent = episodeNumber >= totalEpisodes ? 'You have completed all episodes. Thank you.' :
+  const last = episodeNumber >= totalEpisodes;
+  byId('start-next-episode').textContent = last ? 'View summary of all episodes' : 'Start Episode ' + (episodeNumber + 1);
+  byId('start-next-episode').hidden = false;
+  byId('start-next-episode').disabled = !last && !next;
+  byId('next-episode-note').textContent = last ? 'You have completed all episodes.' :
     next ? '' : 'Episode ' + (episodeNumber + 1) + ' is not available yet.';
   byId('performance-period').textContent = dateLabel.format(new Date(dates[0])) + ' – ' +
     dateLabel.format(new Date(dates.at(-1)));
@@ -1039,10 +1301,15 @@ function finishPreparation(orderIds) {
       onTimeRate:results.onTimePreparationRate, preparedCount:results.preparedCount, revenue:results.revenue,
       cost:results.cost, penalty:results.penalty, orderProfit:results.orderProfit, pmCost:results.pmCost,
       repairCost:results.repairCost, profit:results.profit, machineStatus:describeMachines(simulation.machines)});
+    episodeArchive.push({number:episodeNumber, results, events:[...eventLog], days:simulation.productionHistory,
+      dates:[...dates], customerOrders, rawArrivals, preparedOrders:{...simulation.preparedOrders}});
     showPerformance(results);
     exportEpisodeData();
   } else {
     logEvent('day_start');
+    const arrived = newOrdersToday();
+    if (arrived.length) logEvent('orders_arrived', {orders:arrived.map(order => order.id).join('; '),
+      detail:arrived.map(order => order.id + ': ' + order.quantity + ' ft of ' + order.product + ', due ' + order.due).join('; ')});
     byId('schedule-title').focus();
   }
 }
@@ -1360,7 +1627,7 @@ function answerInformationRequest(question, state, previousRequest) {
     if (orders.length > 1) return reply('clarification', 'Which customer order would you like to check first?');
     const order = visibleOrders.find(entry => entry.id === orders[0]);
     if (!order) return reply('unavailable', 'That customer order is unavailable today.');
-    if (Object.hasOwn(state.preparedOrders, order.id)) return reply('answered', order.id + ' has already been prepared.');
+    if (Object.hasOwn(state.preparedOrders, order.id)) return reply('answered', order.id + ' has already been prepared.', [], 'order-stock');
     if (products.length && (products.length > 1 || products[0] !== order.product)) {
       return reply('clarification', 'Which product or customer order would you like to check?');
     }
@@ -1379,7 +1646,7 @@ function answerInformationRequest(question, state, previousRequest) {
           (state.raw[material] ? '' : visibleArrivals(today).filter(entry => entry.material === material && entry.date > today)
             .map(entry => ' ' + feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) +
               (entry.delayedFrom ? ' (delayed from ' + longDate(entry.delayedFrom) + ')' : '') + '.').join('')) : '') :
-        'Current stock covers the order quantity.'));
+        'Current stock covers the order quantity.'), [], 'order-stock');
   }
   // "CO001" or "When is CO003 due?": the order's details as shown in Customer Orders.
   if (orders.length) {
