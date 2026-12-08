@@ -68,13 +68,13 @@ dialog::backdrop{background:#181a1e55}
       <h2>Your Role</h2>
       <p>You are the production manager for Line 35.</p>
       <h2>Your Goal</h2>
-      <p>Make sure all products for each customer order are available by its production due date.</p>
+      <p>Prepare each customer order in full by its production due date.</p>
       <h2>Your Task</h2>
-      <p>Each day, choose which products to make, how much of each to make, and which to produce first, second, and so on. Use <strong>Information Request</strong> if you need more information to make your decision.</p>
+      <p>Each day, decide what to produce, how much to make, and in what sequence. Then choose which customer orders to prepare with the finished goods available. Use <strong>Information Request</strong> if you need more information to make either decision.</p>
       <h2>The Experiment</h2>
       <p>You will complete four episodes. Each runs from Monday through Friday.</p>
       <h2>Your Results</h2>
-      <p>At the end of each episode, you will see how many customer orders were ready by their production due dates and how much profit you earned.</p>
+      <p>At the end of each episode, you will see how many customer orders were ready by their production due dates and how much profit you earned for prepared orders.</p>
       <p>For an overview of how Line 35 operates, select <button class="link" data-explore type="button">Explore Line 35</button>.</p>
       <output data-explore-status role="status"></output>
     </div>
@@ -113,7 +113,7 @@ dialog::backdrop{background:#181a1e55}
       </table></div>
       <button id="add" type="button">+ Add product</button>
       <p id="execution-status" role="status"></p>
-      <div class="actions"><span id="remaining" aria-live="polite">Remaining time: 9 h</span><div class="submit-actions"><button type="button" id="skip-production">Record no production</button> <button id="submit-production" class="primary">Submit production plan</button></div></div>
+      <div class="actions"><span id="remaining" aria-live="polite">Remaining time: 9 h</span><div class="submit-actions"><button id="submit-production" type="submit" class="primary">Submit production schedule</button><button id="assign-inventory" type="button" class="primary">Prepare customer orders</button></div></div>
       <output id="plan-status" role="status"></output>
     </form>
   </div>
@@ -121,6 +121,11 @@ dialog::backdrop{background:#181a1e55}
 <dialog id="help" aria-labelledby="help-title">
   <h2 id="help-title">Instructions</h2>
   <div class="intro-content" id="help-content"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="assignment" aria-labelledby="assignment-title">
+  <h2 id="assignment-title">Prepare customer orders</h2>
+  <p>Order assignment will be available once the allocation rules are confirmed.</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 <template id="plan-row">
@@ -316,7 +321,7 @@ function renderProductionDay() {
     row.cells[3].className = 'numeric';
   }
   rows.replaceChildren();
-  for (const id of ['add', 'skip-production', 'submit-production']) byId(id).disabled = complete;
+  for (const id of ['add', 'submit-production']) byId(id).disabled = complete;
   if (!complete) addRow();
   byId('schedule-title').textContent = complete ? 'Episode 1 production complete' : 'Plan today’s production';
   if (complete) byId('remaining').textContent = 'All five production days recorded.';
@@ -347,15 +352,18 @@ byId('plan').addEventListener('input', () => {
 });
 byId('plan').addEventListener('submit', event => {
   event.preventDefault();
-  submitProduction(Array.from(rows.rows, row => ({
-    product: row.querySelector('select').value,
-    quantity: row.querySelector('input').valueAsNumber,
-  })));
+  const draft = Array.from(rows.rows, row => {
+    const input = row.querySelector('input');
+    return { product: row.querySelector('select').value, quantity: input.valueAsNumber,
+      entered: input.value !== '' || input.validity.badInput };
+  });
+  if (draft.every(entry => !entry.product && !entry.entered)) {
+    if (window.confirm('Submit today’s schedule with no production?')) submitProduction([]);
+    return;
+  }
+  submitProduction(draft);
 });
-byId('skip-production').addEventListener('click', () => {
-  const hasDraft = Array.from(rows.rows).some(row => row.querySelector('select').value || row.querySelector('input').value);
-  if (!hasDraft || window.confirm('Discard the draft and record no production for today?')) submitProduction([]);
-});
+byId('assign-inventory').addEventListener('click', () => byId('assignment').showModal());
 byId('question').addEventListener('input', event => {
   byId('request-button').disabled = !event.target.value.trim();
   byId('request-status').textContent = '';
