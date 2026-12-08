@@ -56,6 +56,7 @@ table{border-collapse:collapse;width:100%;font-size:.9rem}
 th,td{border:1px solid #d3d4d7;padding:8px;text-align:left;white-space:nowrap}
 th{background:#eeeff1}
 .customer-orders th{white-space:normal}
+.customer-orders th,.customer-orders td{padding:8px 6px}
 .customer-orders tr[data-prepared] td{background:#e7f5ea;border-color:#c6dfcb}
 .customer-orders tr[data-prepared] .order-status{color:#20542e;font-weight:700}
 .week-progress [data-completed]{border-color:#537894}
@@ -392,8 +393,8 @@ const episodes = [
     openingProducedSincePm:{...episode1.machineSettings.openingProducedSincePm},
     // Every number is at least 0.50, so the scripted Flying Saw breakdown is the only one.
     dailyRandomNumbers:[0.62, 0.71, 0.55, 0.83, 0.68],
-    // A real event: the Flying Saw breaks down on Tuesday whatever the machine condition or PM. If the line does not
-    // produce that day, it breaks down on the next production day. The line is down that day and the next.
+    // A real event: the Flying Saw breaks down at the start of Tuesday, whatever the machine condition or PM.
+    // Participants are told at the start of the day. The line is down that day and the next.
     scriptedBreakdown:{day:1, machine:'Flying Saw', downDays:2,
       cause:'The frame side plate that supports the flying saw clamp is badly worn.'},
   }},
@@ -418,7 +419,7 @@ const machineTopics = ['machine-status', 'breakdown-probability', 'preventive-ma
 const disruptions = {
   1:{label:'No disruption (baseline week)', start:() => null},
   2:{label:'Flying Saw breakdown on Tuesday; line down Tuesday and Wednesday', subject:'the machines or the breakdown',
-    start:events => events.find(event => event.type === 'production_submitted' && event.breakdownMachine),
+    start:events => events.find(event => event.type === 'breakdown_announced' || (event.type === 'production_submitted' && event.breakdownMachine)),
     related:event => machineTopics.includes(event.topic) || event.topic === 'production-time'},
   3:{label:'Stainless coil delivery delayed from Wednesday to Friday (not announced)', subject:'raw material or deliveries',
     start:events => events.find(event => event.type === 'day_start' && event.date === '2022-07-13'),
@@ -446,7 +447,7 @@ function loadEpisode(index) {
 
 function openingState() {
   return {day:0, phase:'production', raw:{...openingRaw}, finished:{...openingFinished}, preparedOrders:{}, productionHistory:[],
-    machines:{...episodeMachineSettings.openingProducedSincePm}, downDays:[], scriptedBreakdownDone:false};
+    machines:{...episodeMachineSettings.openingProducedSincePm}, downDays:[], scriptedBreakdownDone:false, announcedBreakdown:null};
 }
 
 function timeProductionPlan(plan) {
@@ -467,7 +468,8 @@ function executeProductionDay(state, plan, pmMachines = []) {
     if (plan.length || pmMachines.length) return {errors:['The line is down today. No production or preventive maintenance can be scheduled.']};
     return {state:{...state, phase:'preparation', productionHistory:[...state.productionHistory, {
       date:dates[state.day], lineDown:true, hours:0, productionHours:0, changeoverMinutes:0, production:[], plannedFt:0, producedFt:0,
-      preventiveMaintenance:[], maintenanceHours:0, pmCost:0, risk:null, breakdown:null,
+      preventiveMaintenance:[], maintenanceHours:0, pmCost:0, risk:null,
+      breakdown:state.announcedBreakdown?.date === dates[state.day] ? state.announcedBreakdown : null,
       machinesBefore:{...state.machines}, machinesAfter:{...state.machines}, rawAfter:{...state.raw}, finishedAfter:{...state.finished},
     }]}};
   }
@@ -524,17 +526,9 @@ function executeProductionDay(state, plan, pmMachines = []) {
   // probability of the most worn machine (after PM). The whole day's production is then lost.
   let risk = null;
   let breakdown = null;
-  let downDays = state.downDays;
-  let scriptedBreakdownDone = state.scriptedBreakdownDone;
-  const scripted = episodeMachineSettings.scriptedBreakdown;
-  if (plannedFt > 0 && scripted && !scriptedBreakdownDone && state.day >= scripted.day) {
-    // The scheduled event happens on its day, or on the next production day, regardless of machine condition or PM.
-    const machine = machineByName[scripted.machine];
-    breakdown = {machine:machine.name, scripted:true, cause:scripted.cause, downDays:scripted.downDays,
-      level:machineState[machine.name] / machine.threshold, probability:null, randomNumber:null, repairCost:machine.repairCost};
-    downDays = [...downDays, ...Array.from({length:scripted.downDays - 1}, (_, offset) => state.day + 1 + offset)];
-    scriptedBreakdownDone = true;
-  } else if (plannedFt > 0) {
+  const downDays = state.downDays;
+  const scriptedBreakdownDone = state.scriptedBreakdownDone;
+  if (plannedFt > 0) {
     const worst = machines.reduce((most, machine) =>
       machineState[machine.name] / machine.threshold > machineState[most.name] / most.threshold ? machine : most);
     const level = machineState[worst.name] / worst.threshold;
@@ -656,6 +650,21 @@ function logEvent(type, detail = {}) {
 }
 // Announced orders that arrive on the current day.
 const newOrdersToday = () => customerOrders.filter(order => order.announced && order.arrival === dates[simulation.day]);
+// Events that happen at the start of a day. The scheduled breakdown is announced before any planning:
+// the machine is repaired (reset, repair cost charged) and the line is down for the set number of days.
+function startDayEvents() {
+  const scripted = episodeMachineSettings.scriptedBreakdown;
+  if (!scripted || simulation.scriptedBreakdownDone || simulation.day !== scripted.day || simulation.day >= dates.length) return;
+  const machine = machineByName[scripted.machine];
+  const announcedBreakdown = {machine:machine.name, scripted:true, cause:scripted.cause, downDays:scripted.downDays,
+    date:dates[simulation.day], level:simulation.machines[machine.name] / machine.threshold, probability:null, randomNumber:null,
+    repairCost:machine.repairCost};
+  simulation = {...simulation, scriptedBreakdownDone:true, announcedBreakdown,
+    downDays:[...simulation.downDays, ...Array.from({length:scripted.downDays}, (_, offset) => simulation.day + offset)],
+    machines:{...simulation.machines, [machine.name]:0}};
+  logEvent('breakdown_announced', {breakdownMachine:machine.name, repairCost:machine.repairCost,
+    detail:'Scheduled breakdown at the start of the day: ' + scripted.cause + ' Line down for ' + scripted.downDays + ' days.'});
+}
 // When production resumes after the current or most recent downtime.
 function resumeText(state) {
   if (!state.downDays.length) return '';
@@ -822,12 +831,18 @@ function renderProductionDay() {
     for (const control of rows.querySelectorAll('select, input, button')) control.disabled = true;
     byId('add').disabled = true;
     byId('add-pm').disabled = true;
-    const breakdownDay = simulation.productionHistory.findLast(day => day.breakdown?.scripted);
+    const event = simulation.announcedBreakdown;
     const status = byId('execution-status');
+    status.classList.remove('notice');
     status.classList.add('breakdown');
-    status.textContent = dateLabel.format(new Date(date)) + ': the line is down. The ' + (breakdownDay?.breakdown.machine ?? 'machine') +
-      ' is still being repaired, so no production or preventive maintenance can be scheduled today. ' + resumeText(simulation) +
-      ' You can still use Information Request and prepare customer orders from current stock.';
+    const lastDown = dates[Math.max(...simulation.downDays)];
+    status.textContent = event?.date === date
+      ? dateLabel.format(new Date(date)) + ': the ' + event.machine + ' broke down at the start of the day. Cause: ' + event.cause +
+        ' The line is down today' + (lastDown && lastDown !== date ? ' and through ' + dateLabel.format(new Date(lastDown)) : '') + '. ' + resumeText(simulation) +
+        ' Repair cost: $' + event.repairCost + '. No production or preventive maintenance can be scheduled while the line is down. You can still use Information Request and prepare customer orders from current stock.'
+      : dateLabel.format(new Date(date)) + ': the line is down. The ' + (event?.machine ?? 'machine') +
+        ' is still being repaired, so no production or preventive maintenance can be scheduled today. ' + resumeText(simulation) +
+        ' You can still use Information Request and prepare customer orders from current stock.';
   }
   byId('schedule-title').textContent = complete ? 'Episode ' + episodeNumber + ' complete' : lineDown ? 'The line is down today' : 'Plan today’s production';
   byId('schedule-description').hidden = complete;
@@ -1049,10 +1064,11 @@ byId('start-next-episode').addEventListener('click', () => {
   byId('data-export-status').textContent = '';
   byId('performance').hidden = true;
   byId('scheduling').hidden = false;
-  renderProductionDay();
-  byId('plan-status').textContent = 'Episode ' + episodeNumber + ' has started.';
   logEvent('episode_start', {detail:'Participant ID ' + participantId, machineStatus:describeMachines(simulation.machines)});
   logEvent('day_start');
+  startDayEvents();
+  renderProductionDay();
+  byId('plan-status').textContent = 'Episode ' + episodeNumber + ' has started.';
   byId('schedule-title').focus();
 });
 byId('download-csv').addEventListener('click', () => downloadFile(exportFileName('csv'), episodeCsv(), 'text/csv;charset=utf-8'));
@@ -1290,6 +1306,10 @@ function finishPreparation(orderIds) {
   if (nextDay === dates.length) simulation.results = episodeResults(simulation);
   informationRequests = [];
   assignmentDialog.close();
+  if (!simulation.results) {
+    logEvent('day_start');
+    startDayEvents();
+  }
   renderProductionDay();
   byId('plan-status').textContent = result.selections.length
     ? 'Orders prepared on ' + shortDate.format(new Date(day.date)) + ': ' + result.selections.join(', ') + '.'
@@ -1306,7 +1326,6 @@ function finishPreparation(orderIds) {
     showPerformance(results);
     exportEpisodeData();
   } else {
-    logEvent('day_start');
     const arrived = newOrdersToday();
     if (arrived.length) logEvent('orders_arrived', {orders:arrived.map(order => order.id).join('; '),
       detail:arrived.map(order => order.id + ': ' + order.quantity + ' ft of ' + order.product + ', due ' + order.due).join('; ')});
@@ -1458,6 +1477,9 @@ function answerInformationRequest(question, state, previousRequest) {
       'Breakdowns are checked only on days with production.';
     const repairCosts = 'Repair cost per breakdown: ' + selected.map(machine => machine.name + ' $' + machine.repairCost).join(', ') + '.';
     const history = state.productionHistory.filter(day => day.breakdown);
+    if (state.announcedBreakdown && !history.some(day => day.breakdown === state.announcedBreakdown)) {
+      history.push({date:state.announcedBreakdown.date, breakdown:state.announcedBreakdown});
+    }
     const breakdownHistory = 'Breakdowns this episode: ' + (history.length
       ? history.map(day => day.breakdown.machine + ' on ' + longDate(day.date) +
         (day.breakdown.cause ? ' (cause: ' + day.breakdown.cause.replace(/\.$/, '') + '; line down for ' + day.breakdown.downDays + ' days)' : '')).join('; ') + '.' : 'none.');
