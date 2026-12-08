@@ -113,7 +113,7 @@ dialog::backdrop{background:#181a1e55}
       <h2>Your Role</h2>
       <p>You are the production manager for Line 35.</p>
       <h2>Your Goal</h2>
-      <p>Prepare each customer order in full by its production due date.</p>
+      <p>Prepare each customer order in full by its manufacturing due date.</p>
       <h2>Your Task</h2>
       <p>Each day, decide what to produce, how much to make, and in what sequence. Then choose which customer orders to prepare with the finished goods available. Use <strong>Information Request</strong> if you need more information to make either decision.</p>
       <h2>Machines</h2>
@@ -121,7 +121,7 @@ dialog::backdrop{background:#181a1e55}
       <h2>The Experiment</h2>
       <p>You will complete four episodes. Each runs from Monday through Friday.</p>
       <h2>Your Results</h2>
-      <p>At the end of each episode, you will see how many customer orders were ready by their production due dates and how much profit you earned for prepared orders.</p>
+      <p>At the end of each episode, you will see how many customer orders were ready by their manufacturing due dates and how much profit you earned for prepared orders.</p>
       <p>For an overview of how Line 35 operates, select <button class="link" data-explore type="button">Explore Line 35</button>.</p>
       <output data-explore-status role="status"></output>
     </div>
@@ -149,7 +149,7 @@ dialog::backdrop{background:#181a1e55}
     <section class="card" aria-labelledby="orders-title">
       <h2 id="orders-title">Customer Orders</h2>
       <div class="table-wrap"><table class="customer-orders">
-        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required raw material</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Production due date</th><th scope="col">Status</th></tr></thead>
+        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required raw material</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Manufacturing due date</th><th scope="col">Status</th></tr></thead>
         <tbody id="customer-order-rows"></tbody>
       </table></div>
     </section>
@@ -234,7 +234,7 @@ dialog::backdrop{background:#181a1e55}
   <p id="assignment-summary"></p>
   <form id="assignment-form">
     <div class="table-wrap" id="assignment-options" hidden><table>
-      <thead><tr><th scope="col">Prepare</th><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required (ft)</th><th scope="col">In stock (ft)</th><th scope="col">Production due date</th></tr></thead>
+      <thead><tr><th scope="col">Prepare</th><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required (ft)</th><th scope="col">In stock (ft)</th><th scope="col">Manufacturing due date</th></tr></thead>
       <tbody id="assignment-rows"></tbody>
     </table></div>
     <p id="assignment-selection"></p>
@@ -618,7 +618,7 @@ function episodeResults(state) {
   const orders = customerOrders.filter(order => Object.hasOwn(state.preparedOrders, order.id))
     .map(order => orderProfitability(order, state.preparedOrders[order.id]));
   const sum = key => toCents(orders.reduce((total, order) => total + order[key], 0));
-  // On-time preparation rate = orders prepared on or before their production due date ÷ orders due by the
+  // On-time preparation rate = orders prepared on or before their manufacturing due date ÷ orders due by the
   // end of the episode (prepared or not). Only orders due by the end of the episode count in either number,
   // so an order due after the episode that is prepared early does not raise the rate.
   const episodeEnd = dates.at(-1);
@@ -1254,7 +1254,7 @@ function showPerformance(results) {
     dateLabel.format(new Date(dates.at(-1)));
   byId('on-time-rate').textContent = results.onTimePreparationRate === null ? '—' : percent.format(results.onTimePreparationRate);
   byId('on-time-detail').textContent = results.onTimeCount + ' of ' + results.dueInEpisodeCount +
-    ' orders due by ' + dateLabel.format(new Date(dates.at(-1))) + ' were prepared on or before their production due date.';
+    ' orders due by ' + dateLabel.format(new Date(dates.at(-1))) + ' were prepared on or before their manufacturing due date.';
   byId('profit-total').textContent = currency.format(results.profit);
   byId('profit-detail').textContent = 'From ' + results.preparedCount +
     (results.preparedCount === 1 ? ' prepared order' : ' prepared orders') + ', less maintenance and repair costs.';
@@ -1390,7 +1390,7 @@ function answerInformationRequest(question, state, previousRequest) {
   const visibleOrders = customerOrders.filter(order => order.arrival <= today);
   const orderStatus = order => Object.hasOwn(state.preparedOrders, order.id) ? 'Prepared' : 'Open';
   const plural = days => days + (days === 1 ? ' day' : ' days');
-  // Overdue status: calendar days past the production due date.
+  // Overdue status: calendar days past the manufacturing due date.
   const lateness = order => {
     const preparedDate = state.preparedOrders[order.id];
     if (preparedDate) {
@@ -1494,7 +1494,7 @@ function answerInformationRequest(question, state, previousRequest) {
   }
   // How results are measured: on-time preparation rate, prepared order profitability, or both.
   // Only the rules are given; the participant's own rate or profit is not calculated here.
-  const timelinessRule = 'On-time preparation rate = number of orders prepared on or before their production due date ÷ ' +
+  const timelinessRule = 'On-time preparation rate = number of orders prepared on or before their manufacturing due date ÷ ' +
     'number of orders due by the end of the episode, including both prepared and unprepared orders.';
   const profitRule = 'Prepared order profitability = revenue (market price × order quantity) − cost (unit cost × order quantity) − late preparation penalty, ' +
     'counted for prepared orders only. Episode profit = total prepared order profitability − preventive maintenance costs − repair costs.';
@@ -1507,16 +1507,16 @@ function answerInformationRequest(question, state, previousRequest) {
   // Late penalty rule, with each named order's due date and overdue days. Penalty amounts are not calculated here.
   // Ways of saying an order is late: "late", "overdue", "over / past / after / beyond the due date", "miss the deadline".
   const lateWords = /\b(LATE|LATER|LATENESS|OVERDUE|DELAY\w*|MISS\w*|EXCEED\w*)\b/.test(query) ||
-    /\b(OVER|PAST|PASS\w*|AFTER|BEYOND|BEHIND)\s+(?:THE\s+|ITS\s+|THEIR\s+)?(?:PRODUCTION\s+)?(DUE|DEADLINES?|SCHEDULE)\b/.test(query) ||
+    /\b(OVER|PAST|PASS\w*|AFTER|BEYOND|BEHIND)\s+(?:THE\s+|ITS\s+|THEIR\s+)?(?:PRODUCTION\s+|MANUFACTURING\s+|MFG\s+)?(DUE|DEADLINES?|SCHEDULE)\b/.test(query) ||
     /\b(CAN[’']?T|CANNOT|NOT|DON[’']?T|DOESN[’']?T|FAIL\w*)\b.*\b(ON TIME|IN TIME|BY THE DUE|BY ITS DUE)\b/.test(query);
   const penaltyQuestion = /\b(PENALT\w*|PENALI[SZ]\w*|LATE FEES?|FINE[SD]?|PUNISH\w*)\b/.test(query) ||
     (lateWords && /\b(IF|WHAT HAPPENS|WHAT WILL HAPPEN|HAPPEN\w*|CONSEQUENCES?|COST|LOSE|EFFECT|IMPACT)\b/.test(query));
   if (penaltyQuestion) {
-    const rule = 'Late preparation penalty: 1% of the order’s revenue for each calendar day the order is prepared after its production due date. ' +
+    const rule = 'Late preparation penalty: 1% of the order’s revenue for each calendar day the order is prepared after its manufacturing due date. ' +
       'Revenue = market price × order quantity. Orders prepared on or before their due date have no penalty.';
     const details = orders.map(id => {
       const order = visibleOrders.find(entry => entry.id === id);
-      return order ? order.id + ': production due ' + longDate(order.due) + '. ' + lateness(order) : id + ' is unavailable today.';
+      return order ? order.id + ': manufacturing due date ' + longDate(order.due) + '. ' + lateness(order) : id + ' is unavailable today.';
     }).join(' ');
     return reply('answered', rule + (details ? ' ' + details : ''), [], 'penalty');
   }
@@ -1653,7 +1653,7 @@ function answerInformationRequest(question, state, previousRequest) {
     const text = orders.map(id => {
       const order = visibleOrders.find(entry => entry.id === id);
       return order ? order.id + ': ' + feet(order.quantity) + ' of ' + order.product + ' (raw material ' +
-        materials[order.product] + '), production due ' + longDate(order.due) + '. ' + lateness(order)
+        materials[order.product] + '), manufacturing due date ' + longDate(order.due) + '. ' + lateness(order)
         : id + ' is unavailable today.';
     }).join(' ');
     return reply(orders.every(id => visibleOrders.some(order => order.id === id)) ? 'answered' : 'unavailable', text, [], 'customer-orders');
@@ -1671,7 +1671,7 @@ function answerInformationRequest(question, state, previousRequest) {
       label = 'Customer orders due today (' + longDate(today) + ')';
     } else if (/\b(OVERDUE|LATE|PAST DUE)\b/.test(query)) {
       list = list.filter(order => order.due < today && orderStatus(order) === 'Open');
-      label = 'Open customer orders past their production due date';
+      label = 'Open customer orders past their manufacturing due date';
     }
     if (/\b(OPEN|REMAINING|OUTSTANDING|UNPREPARED|NOT PREPARED|LEFT)\b/.test(query)) {
       list = list.filter(order => orderStatus(order) === 'Open');
