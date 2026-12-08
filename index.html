@@ -66,8 +66,16 @@ th{background:#eeeff1}
 .numeric{text-align:right;font-variant-numeric:tabular-nums}
 .plan{display:flex;flex-direction:column;min-height:310px}
 .plan table{min-width:420px}
+.plan td select{min-width:8.6rem}
+.plan td input{min-width:5rem}
+.plan .remove-row{padding:5px 8px}
+.plan th,.plan td{padding:8px 6px}
+.plan th{white-space:normal}
 .actions{justify-content:space-between;border-top:1px solid #dedfe2;padding-top:12px;margin-top:auto}
-#add{align-self:flex-start;margin:12px 0 20px}
+#add,#add-pm{margin:12px 0 20px}
+.plan-buttons{display:flex;gap:8px;flex-wrap:wrap;align-self:flex-start}
+.pm-row td{background:#f4f6f9}
+#execution-status.breakdown{color:#922717;font-weight:600}
 output:not(:empty){display:block;margin-top:8px}
 .performance-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
 .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0}
@@ -96,6 +104,8 @@ dialog::backdrop{background:#181a1e55}
       <p>Prepare each customer order in full by its production due date.</p>
       <h2>Your Task</h2>
       <p>Each day, decide what to produce, how much to make, and in what sequence. Then choose which customer orders to prepare with the finished goods available. Use <strong>Information Request</strong> if you need more information to make either decision.</p>
+      <h2>Machines</h2>
+      <p>Line 35’s machines wear as they produce. The more worn a machine is, the more likely the line is to break down, and a breakdown stops production for the whole day. You can schedule preventive maintenance in your daily production plan. Use <strong>Information Request</strong> to check the condition of the machines.</p>
       <h2>The Experiment</h2>
       <p>You will complete four episodes. Each runs from Monday through Friday.</p>
       <h2>Your Results</h2>
@@ -139,13 +149,14 @@ dialog::backdrop{background:#181a1e55}
         <thead><tr><th scope="col">Sequence</th><th scope="col">Product</th><th scope="col">Quantity (ft)</th><th scope="col">Planned time</th><th scope="col">Actions</th></tr></thead>
         <tbody id="plan-rows"></tbody>
       </table></div>
-      <button id="add" type="button">+ Add product</button>
+      <div class="plan-buttons"><button id="add" type="button">+ Add product</button><button id="add-pm" type="button">+ Add preventive maintenance</button></div>
       <p id="execution-status" role="status"></p>
       <div class="actions"><div aria-live="polite">
         <strong id="planned-total">Total planned time · 0 h</strong>
         <ul class="time-breakdown" id="time-breakdown">
           <li id="planned-production">Production · 0 h</li>
           <li id="planned-changeover" hidden></li>
+          <li id="planned-pm" hidden></li>
         </ul>
         <p id="time-warning" hidden></p>
       </div><div class="submit-actions"><button id="submit-production" type="submit" class="primary">Submit production schedule</button><button id="assign-inventory" type="button" class="primary">Prepare customer orders</button></div></div>
@@ -164,13 +175,15 @@ dialog::backdrop{background:#181a1e55}
         <p id="on-time-detail"></p>
       </section>
       <section class="metric" aria-labelledby="profit-title">
-        <h2 id="profit-title">Prepared order profitability</h2>
+        <h2 id="profit-title">Episode profit</h2>
         <span class="metric-value" id="profit-total"></span>
         <p id="profit-detail"></p>
         <table class="profit-breakdown" aria-label="Profit breakdown"><tbody>
           <tr><th scope="row">Revenue</th><td class="numeric" id="profit-revenue"></td></tr>
           <tr><th scope="row">Cost</th><td class="numeric" id="profit-cost"></td></tr>
           <tr><th scope="row">Late preparation penalty</th><td class="numeric" id="profit-penalty"></td></tr>
+          <tr><th scope="row">Preventive maintenance</th><td class="numeric" id="profit-pm"></td></tr>
+          <tr><th scope="row">Repairs</th><td class="numeric" id="profit-repair"></td></tr>
           <tr><th scope="row">Profit</th><td class="numeric" id="profit-net"></td></tr>
         </tbody></table>
       </section>
@@ -208,6 +221,10 @@ dialog::backdrop{background:#181a1e55}
 <template id="plan-row">
   <tr><td class="sequence"></td><td><select required><option value="">Select product</option><option>D3510S4</option><option>D3550GA10</option><option>D3575GA10</option><option>D3550AL10</option><option>D3515GA</option><option>D3510GA</option></select></td>
   <td><input required type="number" min="0" step="100"></td><td class="planned-time">—</td><td><button class="remove-row" type="button">Remove</button></td></tr>
+</template>
+<template id="pm-row">
+  <tr class="pm-row"><td class="sequence">PM</td><td><select required><option value="">Select machine</option><option>Roll-Former</option><option>Flying Saw</option><option>Uncoiler</option><option>Pay-off Table</option></select></td>
+  <td>—</td><td class="planned-time">—</td><td><button class="remove-row" type="button">Remove</button></td></tr>
 </template>
 <script>
 const byId = id => document.getElementById(id);
@@ -304,12 +321,40 @@ const changeoverMinutes = {
   D3510GA: {D3510S4:120, D3550GA10:20, D3575GA10:20, D3515GA:0, D3510GA:0, D3550AL10:140},
   D3550AL10: {D3510S4:140, D3550GA10:120, D3575GA10:120, D3515GA:140, D3510GA:140, D3550AL10:0},
 };
+// Machines and maintenance. Every foot produced adds one foot to each machine's produced quantity since
+// its last preventive maintenance (PM). Deterioration level = produced since last PM ÷ PM threshold.
+// Listed from the lowest PM threshold up; that order breaks ties when two machines are equally worn.
+const machines = [
+  {name:'Roll-Former', threshold:434000, pmCost:96, repairCost:440},
+  {name:'Flying Saw', threshold:508000, pmCost:144, repairCost:507},
+  {name:'Uncoiler', threshold:553000, pmCost:85, repairCost:125},
+  // No repair records exist for the Pay-off Table; the Uncoiler's repair cost is used.
+  {name:'Pay-off Table', threshold:568000, pmCost:75, repairCost:125},
+];
+const machineByName = Object.fromEntries(machines.map(machine => [machine.name, machine]));
+const pmHours = 2;
+// Daily breakdown probability of the line, set by the most worn machine after the day's PM.
+const breakdownBands = [
+  {below:0.2, probability:0.01}, {below:0.4, probability:0.03}, {below:0.6, probability:0.08},
+  {below:0.8, probability:0.15}, {below:1, probability:0.30}, {below:Infinity, probability:0.50},
+];
+const breakdownProbability = level => breakdownBands.find(band => level < band.below).probability;
+// Settings for this episode. A breakdown happens on a production day when the day's fixed random number is
+// below the line's breakdown probability. Every participant gets the same numbers.
+// Episode 1: every number is at least 0.50, the highest probability, so no breakdown can occur.
+const episodeMachineSettings = {
+  openingProducedSincePm:{'Roll-Former':65100, 'Flying Saw':50800, 'Uncoiler':27650, 'Pay-off Table':28400},
+  dailyRandomNumbers:[0.62, 0.71, 0.55, 0.83, 0.68],
+};
+const machineLevel = (state, name) => state.machines[name] / machineByName[name].threshold;
+const levelFormat = new Intl.NumberFormat('en', {style:'percent', minimumFractionDigits:1, maximumFractionDigits:1});
 const hoursTolerance = 1e-9;
 const dateLabel = new Intl.DateTimeFormat('en', {weekday:'long', month:'long', day:'numeric', timeZone:'UTC'});
 const shortDate = new Intl.DateTimeFormat('en', {month:'short', day:'numeric', timeZone:'UTC'});
 
 function openingState() {
-  return {day:0, phase:'production', raw:{...openingRaw}, finished:{...openingFinished}, preparedOrders:{}, productionHistory:[]};
+  return {day:0, phase:'production', raw:{...openingRaw}, finished:{...openingFinished}, preparedOrders:{}, productionHistory:[],
+    machines:{...episodeMachineSettings.openingProducedSincePm}};
 }
 
 function timeProductionPlan(plan) {
@@ -323,7 +368,7 @@ function timeProductionPlan(plan) {
   });
 }
 
-function executeProductionDay(state, plan) {
+function executeProductionDay(state, plan, pmMachines = []) {
   if (state.day >= dates.length || state.phase !== 'production') return {errors:['Production is closed for the current day.']};
   const errors = [];
   const demand = new Map();
@@ -348,9 +393,16 @@ function executeProductionDay(state, plan) {
       errors.push('Opening finished-goods inventory is not confirmed for ' + product + '.');
     }
   }
-  const hours = productionHours + setupMinutes / 60;
+  if (pmMachines.some(name => !Object.hasOwn(machineByName, name))) {
+    errors.push('Preventive maintenance: select a machine in each maintenance row.');
+  } else if (new Set(pmMachines).size !== pmMachines.length) {
+    errors.push('Preventive maintenance: each machine can be scheduled only once per day.');
+  }
+  const maintenanceHours = pmMachines.length * pmHours;
+  const hours = productionHours + setupMinutes / 60 + maintenanceHours;
   if (hours > dailyHours + hoursTolerance) {
-    errors.push('This plan exceeds today’s available production time by ' + format.format(hours - dailyHours) + ' h, including ' + format.format(setupMinutes) + ' min of changeover.');
+    errors.push('This plan exceeds today’s available production time by ' + format.format(hours - dailyHours) + ' h, including ' +
+      format.format(setupMinutes) + ' min of changeover' + (maintenanceHours ? ' and ' + maintenanceHours + ' h of preventive maintenance' : '') + '.');
   }
   for (const [material, required] of demand) {
     if (!Object.hasOwn(state.raw, material)) {
@@ -362,16 +414,44 @@ function executeProductionDay(state, plan) {
   }
   if (errors.length) return {errors};
 
+  // Preventive maintenance is done before production starts and resets each maintained machine.
+  const machineState = {...state.machines};
+  for (const name of pmMachines) machineState[name] = 0;
+  const pmCost = pmMachines.reduce((total, name) => total + machineByName[name].pmCost, 0);
+  const plannedFt = plan.reduce((total, entry) => total + entry.quantity, 0);
+  // On a production day, the line breaks down when the day's random number is below the breakdown
+  // probability of the most worn machine (after PM). The whole day's production is then lost.
+  let risk = null;
+  let breakdown = null;
+  if (plannedFt > 0) {
+    const worst = machines.reduce((most, machine) =>
+      machineState[machine.name] / machine.threshold > machineState[most.name] / most.threshold ? machine : most);
+    const level = machineState[worst.name] / worst.threshold;
+    risk = {machine:worst.name, level, probability:breakdownProbability(level),
+      randomNumber:episodeMachineSettings.dailyRandomNumbers[state.day]};
+    if (risk.randomNumber < risk.probability) breakdown = {...risk, repairCost:worst.repairCost};
+  }
   const raw = {...state.raw};
   const finished = {...state.finished};
   const production = plan.map(({product, quantity}, index) => {
     const material = materials[product];
-    raw[material] -= quantity;
-    finished[product] += quantity;
-    return {product, material, plannedFt:quantity, actualFt:quantity, materialUsedFt:quantity, hours:timings[index].productionHours, changeoverMinutes:timings[index].changeoverMinutes};
+    const actualFt = breakdown ? 0 : quantity;
+    raw[material] -= actualFt;
+    finished[product] += actualFt;
+    return {product, material, plannedFt:quantity, actualFt, materialUsedFt:actualFt, hours:timings[index].productionHours, changeoverMinutes:timings[index].changeoverMinutes};
   });
-  return {state:{...state, phase:'preparation', raw, finished, productionHistory:[...state.productionHistory, {
-    date:dates[state.day], hours, productionHours, changeoverMinutes:setupMinutes, production, rawAfter:{...raw}, finishedAfter:{...finished},
+  const producedFt = breakdown ? 0 : plannedFt;
+  if (breakdown) {
+    // The machine that broke down is repaired and reset.
+    machineState[breakdown.machine] = 0;
+  } else {
+    for (const machine of machines) machineState[machine.name] += producedFt;
+  }
+  return {state:{...state, phase:'preparation', raw, finished, machines:machineState, productionHistory:[...state.productionHistory, {
+    date:dates[state.day], hours, productionHours, changeoverMinutes:setupMinutes, production, plannedFt, producedFt,
+    preventiveMaintenance:[...pmMachines], maintenanceHours, pmCost, risk, breakdown,
+    machinesBefore:{...state.machines}, machinesAfter:{...machineState},
+    rawAfter:{...raw}, finishedAfter:{...finished},
   }]}};
 }
 
@@ -433,7 +513,14 @@ function episodeResults(state) {
   const episodeEnd = dates.at(-1);
   const dueOrders = customerOrders.filter(order => order.due <= episodeEnd);
   const onTimeDueCount = orders.filter(order => order.due <= episodeEnd && order.daysLate === 0).length;
-  return {orders, revenue:sum('revenue'), cost:sum('cost'), penalty:sum('penalty'), profit:sum('profit'),
+  // Episode profit = prepared order profitability − preventive maintenance costs − repair costs.
+  const pmCost = toCents(state.productionHistory.reduce((total, day) => total + (day.pmCost ?? 0), 0));
+  const repairCost = toCents(state.productionHistory.reduce((total, day) => total + (day.breakdown?.repairCost ?? 0), 0));
+  const orderProfit = sum('profit');
+  return {orders, revenue:sum('revenue'), cost:sum('cost'), penalty:sum('penalty'), orderProfit, pmCost, repairCost,
+    profit:toCents(orderProfit - pmCost - repairCost),
+    pmCount:state.productionHistory.reduce((total, day) => total + (day.preventiveMaintenance?.length ?? 0), 0),
+    breakdownCount:state.productionHistory.filter(day => day.breakdown).length,
     preparedCount:orders.length, onTimeCount:onTimeDueCount, dueInEpisodeCount:dueOrders.length,
     onTimePreparationRate:dueOrders.length ? onTimeDueCount / dueOrders.length : null};
 }
@@ -456,6 +543,7 @@ function logEvent(type, detail = {}) {
     episode:episodeNumber, date:dates[Math.min(simulation.day, dates.length - 1)],
     phase:complete ? 'complete' : simulation.phase, type, ...detail});
 }
+const describeMachines = state => machines.map(machine => machine.name + ' ' + levelFormat.format(state[machine.name] / machine.threshold)).join('; ');
 const describePlan = plan => plan.length ? plan.map(({product, quantity}) => product + ':' + quantity).join('; ') : 'none';
 const rows = byId('plan-rows');
 const format = new Intl.NumberFormat('en', {maximumFractionDigits:2});
@@ -466,8 +554,10 @@ function formatDuration(minutes) {
   const rest = rounded % 60;
   return [hours ? hours + ' h' : '', rest ? rest + ' min' : ''].filter(Boolean).join(' ') || '0 h';
 }
+const productRows = () => Array.from(rows.rows).filter(row => !row.classList.contains('pm-row'));
+const pmRows = () => Array.from(rows.rows).filter(row => row.classList.contains('pm-row'));
 function renderPlannedTime() {
-  const planRows = Array.from(rows.rows);
+  const planRows = productRows();
   const timings = timeProductionPlan(planRows.map(row => ({
     product: row.querySelector('select').value,
     quantity: row.querySelector('input').valueAsNumber,
@@ -493,7 +583,16 @@ function renderPlannedTime() {
     setupMinutes += minutes;
     cell.textContent = format.format(duration) + ' h' + (minutes ? ' (incl. ' + minutes + ' min changeover)' : '');
   }
-  const totalMinutes = productionMinutes + setupMinutes;
+  let maintenanceMinutes = 0;
+  for (const row of pmRows()) {
+    const selected = row.querySelector('select').value;
+    row.querySelector('.planned-time').textContent = selected ? pmHours + ' h' : '—';
+    if (selected) maintenanceMinutes += pmHours * 60;
+  }
+  const maintenance = byId('planned-pm');
+  maintenance.hidden = !maintenanceMinutes;
+  maintenance.textContent = 'Preventive maintenance · ' + formatDuration(maintenanceMinutes);
+  const totalMinutes = productionMinutes + setupMinutes + maintenanceMinutes;
   const excessMinutes = totalMinutes - dailyHours * 60;
   byId('planned-total').textContent = 'Total planned time · ' +
     (unknownChangeover ? 'Unavailable' : formatDuration(totalMinutes));
@@ -507,24 +606,43 @@ function renderPlannedTime() {
   warning.textContent = warning.hidden ? '' : 'Over daily limit by ' + formatDuration(excessMinutes);
 }
 function numberRows() {
-  for (const [index, row] of Array.from(rows.rows).entries()) {
+  for (const [index, row] of productRows().entries()) {
     const sequence = index + 1;
     row.querySelector('.sequence').textContent = sequence;
     row.querySelector('select').setAttribute('aria-label', 'Product for row ' + sequence);
     row.querySelector('input').setAttribute('aria-label', 'Quantity in feet for row ' + sequence);
     row.querySelector('.remove-row').setAttribute('aria-label', 'Remove row ' + sequence);
   }
+  for (const [index, row] of pmRows().entries()) {
+    row.querySelector('select').setAttribute('aria-label', 'Machine for preventive maintenance ' + (index + 1));
+    row.querySelector('.remove-row').setAttribute('aria-label', 'Remove preventive maintenance ' + (index + 1));
+  }
+}
+// Preventive maintenance rows sit at the top of the plan: maintenance is done before production starts.
+function addPmRow() {
+  const row = byId('pm-row').content.firstElementChild.cloneNode(true);
+  rows.insertBefore(row, productRows()[0] ?? null);
+  row.querySelector('.remove-row').addEventListener('click', () => {
+    logEvent('pm_row_removed', {detail:row.querySelector('select').value || 'no machine'});
+    row.remove();
+    numberRows();
+    renderPlannedTime();
+    byId('plan-status').textContent = '';
+    byId('add-pm').focus();
+  });
+  numberRows();
+  return row;
 }
 
 function addRow() {
   const row = byId('plan-row').content.firstElementChild.cloneNode(true);
   rows.append(row);
   row.querySelector('.remove-row').addEventListener('click', () => {
-    logEvent('plan_row_removed', {detail:'Row ' + (row.sectionRowIndex + 1) + ': ' +
+    logEvent('plan_row_removed', {detail:'Row ' + (productRows().indexOf(row) + 1) + ': ' +
       (row.querySelector('select').value || 'no product') + ', ' +
       (row.querySelector('input').value ? row.querySelector('input').value + ' ft' : 'no quantity')});
     row.remove();
-    if (!rows.rows.length) addRow();
+    if (!productRows().length) addRow();
     numberRows();
     renderPlannedTime();
     byId('plan-status').textContent = '';
@@ -562,7 +680,7 @@ function renderProductionDay() {
   questionInput.disabled = complete;
   requestButton.disabled = true;
   rows.replaceChildren();
-  for (const id of ['add', 'submit-production']) byId(id).disabled = complete;
+  for (const id of ['add', 'add-pm', 'submit-production']) byId(id).disabled = complete;
   byId('assign-inventory').disabled = true;
   if (!complete) addRow();
   byId('schedule-title').textContent = complete ? 'Episode 1 complete' : 'Plan today’s production';
@@ -577,8 +695,8 @@ function renderProductionDay() {
   }
 }
 
-function submitProduction(plan) {
-  const result = executeProductionDay(simulation, plan);
+function submitProduction(plan, pmMachines = []) {
+  const result = executeProductionDay(simulation, plan, pmMachines);
   if (result.errors) {
     byId('plan-status').textContent = result.errors.join(' ') +
       ' Use Information Request if you need more information to revise your plan.';
@@ -589,10 +707,15 @@ function submitProduction(plan) {
   day.informationRequests = informationRequests;
   day.productionSubmittedAt = new Date().toISOString();
   logEvent('production_submitted', {plan:describePlan(plan), productionHours:Math.round(day.productionHours * 1000) / 1000,
-    changeoverMinutes:day.changeoverMinutes, totalHours:Math.round(day.hours * 1000) / 1000});
+    changeoverMinutes:day.changeoverMinutes, totalHours:Math.round(day.hours * 1000) / 1000,
+    pmMachines:day.preventiveMaintenance.join('; '), pmCost:day.pmCost,
+    breakdownMachine:day.breakdown?.machine ?? '', breakdownProbability:day.risk?.probability ?? '',
+    randomNumber:day.risk?.randomNumber ?? '', repairCost:day.breakdown?.repairCost ?? '',
+    producedFt:day.producedFt, machineStatus:describeMachines(day.machinesAfter)});
   const output = day.production.reduce((total, entry) => total + entry.actualFt, 0);
   for (const control of rows.querySelectorAll('select, input, button')) control.disabled = true;
   byId('add').disabled = true;
+  byId('add-pm').disabled = true;
   byId('submit-production').disabled = true;
   byId('assign-inventory').disabled = false;
   byId('schedule-title').textContent = 'Prepare today’s customer orders';
@@ -602,14 +725,24 @@ function submitProduction(plan) {
     ? eligibleCount + (eligibleCount === 1 ? ' order has' : ' orders have') + ' enough stock to be prepared individually. Open Prepare customer orders to make your decision.'
     : 'No orders have enough finished goods to be prepared. Open Prepare customer orders to confirm today’s decision.';
   byId('assign-inventory').focus();
-  byId('execution-status').textContent = dateLabel.format(new Date(day.date)) + ': ' +
-    format.format(output) + ' ft produced in ' + format.format(day.productionHours) + ' h' +
-    (day.changeoverMinutes ? ', plus ' + format.format(day.changeoverMinutes) + ' min of changeover.' : '.');
+  const maintenanceText = day.preventiveMaintenance.length ? ' Preventive maintenance completed: ' +
+    day.preventiveMaintenance.map(name => name + ' ($' + machineByName[name].pmCost + ')').join(', ') + '.' : '';
+  const status = byId('execution-status');
+  status.classList.toggle('breakdown', Boolean(day.breakdown));
+  status.textContent = day.breakdown
+    ? dateLabel.format(new Date(day.date)) + ': the ' + day.breakdown.machine + ' broke down. The line was stopped for the day and no production was completed. Repair cost: $' +
+      day.breakdown.repairCost + '.' + maintenanceText
+    : dateLabel.format(new Date(day.date)) + ': ' + (output ? format.format(output) + ' ft produced in ' + format.format(day.productionHours) + ' h' +
+      (day.changeoverMinutes ? ', plus ' + format.format(day.changeoverMinutes) + ' min of changeover.' : '.') : 'no production today.') + maintenanceText;
 }
 
 byId('add').addEventListener('click', () => {
   addRow().querySelector('select').focus();
-  logEvent('plan_row_added', {detail:'Row ' + rows.rows.length});
+  logEvent('plan_row_added', {detail:'Row ' + productRows().length});
+});
+byId('add-pm').addEventListener('click', () => {
+  addPmRow().querySelector('select').focus();
+  logEvent('pm_row_added');
 });
 byId('plan').addEventListener('input', () => {
   renderPlannedTime();
@@ -618,16 +751,18 @@ byId('plan').addEventListener('input', () => {
 byId('plan').addEventListener('submit', event => {
   event.preventDefault();
   if (simulation.phase !== 'production' || simulation.day >= dates.length) return;
-  const draft = Array.from(rows.rows, row => {
+  const maintenance = pmRows().map(row => row.querySelector('select').value);
+  const draft = productRows().map(row => {
     const input = row.querySelector('input');
     return { product: row.querySelector('select').value, quantity: input.valueAsNumber,
       entered: input.value !== '' || input.validity.badInput };
   });
   if (draft.every(entry => !entry.product && !entry.entered)) {
-    if (window.confirm('Submit today’s schedule with no production?')) submitProduction([]);
+    if (maintenance.length) submitProduction([], maintenance);
+    else if (window.confirm('Submit today’s schedule with no production?')) submitProduction([], []);
     return;
   }
-  submitProduction(draft);
+  submitProduction(draft, maintenance);
 });
 const assignmentDialog = byId('assignment');
 const assignmentRows = byId('assignment-rows');
@@ -685,11 +820,15 @@ const csvColumns = [
   ['answer_outcome', event => event.outcome], ['answer_topic', event => event.topic], ['answer_text', event => event.answer],
   ['production_plan', event => event.plan], ['production_hours', event => event.productionHours],
   ['changeover_minutes', event => event.changeoverMinutes], ['total_hours', event => event.totalHours],
+  ['pm_machines', event => event.pmMachines], ['pm_cost', event => event.pmCost],
+  ['breakdown_probability', event => event.breakdownProbability], ['random_number', event => event.randomNumber],
+  ['breakdown_machine', event => event.breakdownMachine], ['repair_cost', event => event.repairCost],
+  ['produced_ft', event => event.producedFt], ['machine_status_after', event => event.machineStatus],
   ['orders', event => event.orders], ['detail', event => event.detail],
   ['on_time_count', event => event.onTimeCount], ['due_count', event => event.dueCount],
   ['on_time_rate', event => event.onTimeRate], ['prepared_count', event => event.preparedCount],
   ['revenue', event => event.revenue], ['cost', event => event.cost], ['penalty', event => event.penalty],
-  ['profit', event => event.profit],
+  ['order_profit', event => event.orderProfit], ['profit', event => event.profit],
 ];
 function csvCell(value) {
   if (value === undefined || value === null) return '';
@@ -706,6 +845,8 @@ function episodeJson() {
   return JSON.stringify({participantId, episode:episodeNumber,
     startedAt:episodeStartedAt?.toISOString() ?? null, completedAt:episodeCompletedAt?.toISOString() ?? null,
     exportedAt:new Date().toISOString(), userAgent:navigator.userAgent,
+    machineSettings:{machines, pmHours, breakdownBands:breakdownBands.map(band => ({below:Number.isFinite(band.below) ? band.below : null, probability:band.probability})),
+      ...episodeMachineSettings},
     results:simulation.results ?? null, days:simulation.productionHistory, events:eventLog}, null, 2);
 }
 function exportFileName(extension) {
@@ -738,10 +879,12 @@ function showPerformance(results) {
     ' orders due by ' + dateLabel.format(new Date(dates.at(-1))) + ' were prepared on or before their production due date.';
   byId('profit-total').textContent = currency.format(results.profit);
   byId('profit-detail').textContent = 'From ' + results.preparedCount +
-    (results.preparedCount === 1 ? ' prepared order.' : ' prepared orders.');
+    (results.preparedCount === 1 ? ' prepared order' : ' prepared orders') + ', less maintenance and repair costs.';
   byId('profit-revenue').textContent = currency.format(results.revenue);
   byId('profit-cost').textContent = '−' + currency.format(results.cost);
   byId('profit-penalty').textContent = results.penalty ? '−' + currency.format(results.penalty) : currency.format(0);
+  byId('profit-pm').textContent = results.pmCost ? '−' + currency.format(results.pmCost) : currency.format(0);
+  byId('profit-repair').textContent = results.repairCost ? '−' + currency.format(results.repairCost) : currency.format(0);
   byId('profit-net').textContent = currency.format(results.profit);
   byId('scheduling').hidden = true;
   byId('performance').hidden = false;
@@ -778,7 +921,8 @@ function finishPreparation(orderIds) {
     const results = simulation.results;
     logEvent('episode_complete', {onTimeCount:results.onTimeCount, dueCount:results.dueInEpisodeCount,
       onTimeRate:results.onTimePreparationRate, preparedCount:results.preparedCount, revenue:results.revenue,
-      cost:results.cost, penalty:results.penalty, profit:results.profit});
+      cost:results.cost, penalty:results.penalty, orderProfit:results.orderProfit, pmCost:results.pmCost,
+      repairCost:results.repairCost, profit:results.profit, machineStatus:describeMachines(simulation.machines)});
     showPerformance(results);
     exportEpisodeData();
   } else {
@@ -890,12 +1034,76 @@ function answerInformationRequest(question, state, previousRequest) {
     const text = from + ' → ' + to + ': ' + minutes + ' min.';
     return reply('answered', !pair && reverse !== minutes ? text + ' ' + to + ' → ' + from + ': ' + reverse + ' min.' : text, [], 'changeover');
   }
+  // Machines and maintenance: condition, thresholds, breakdown probability, PM and repair rules and costs.
+  const machineNames = [
+    [/\bROLL[ -]?FORM(?:ER|ERS|ING)?\b/, 'Roll-Former'], [/\bFLYING[ -]?SAWS?\b|\bSAWS?\b/, 'Flying Saw'],
+    [/\bUN[ -]?COILERS?\b/, 'Uncoiler'], [/\bPAY[ -]?OFF(?:[ -]?TABLES?)?\b/, 'Pay-off Table'],
+  ].filter(([pattern]) => pattern.test(query)).map(([, name]) => name);
+  const pmWords = /\b(PM|PMS|PREVENTIVE|PREVENTATIVE|MAINTENANCE|MAINTAIN\w*|SERVIC\w*)\b/.test(query);
+  const breakdownWords = /\b(BREAK[ -]?DOWNS?|BREAKS?\s+DOWN|BREAKING\s+DOWN|BROKE|BROKEN|FAILURES?|MALFUNCTION\w*|REPAIR\w*|FIX\w*|STOP\w*|DOWNTIME)\b/.test(query);
+  if (machineNames.length || pmWords || breakdownWords ||
+    /\b(MACHINES?|MACHINERY|EQUIPMENT|DETERIORAT\w*|THRESHOLDS?|WEAR|WORN|HEALTH)\b/.test(query)) {
+    const selected = machineNames.length ? machines.filter(machine => machineNames.includes(machine.name)) : machines;
+    const probabilityWords = /\b(PROBABILIT\w*|CHANCES?|RISKS?|LIKELY|LIKELIHOOD|ODDS|PERCENT\w*)\b/.test(query);
+    const costWords = /\b(COSTS?|PRICES?|EXPENSIVE|CHEAP|PAY|SPEND|MONEY|DOLLARS?|FEES?)\b/.test(otherText.replace(/\bPAY[ -]?OFF\b/g, ' '));
+    // Words that clearly ask for machine condition. "How much", "now" or "today" only lead to condition when nothing more specific was asked.
+    const statusWords = /\b(STATUS|HEALTH|CONDITION|STATE|DETERIORAT\w*|WEAR|WORN|LEVELS?|PRODUCED|CUMULATIVE|SINCE)\b/.test(query);
+    const thresholdWords = /\b(THRESHOLDS?|LIMITS?)\b/.test(query);
+    const durationWords = /\b(HOW LONG|DURATION|HOURS?|TIME)\b/.test(query);
+    const lastPm = name => {
+      const day = state.productionHistory.findLast(entry => entry.preventiveMaintenance?.includes(name));
+      return day ? longDate(day.date) : 'none this episode';
+    };
+    const statusLine = machine => machine.name + ': ' + feet(state.machines[machine.name]) + ' produced since last preventive maintenance; PM threshold ' +
+      feet(machine.threshold) + '; deterioration level ' + levelFormat.format(machineLevel(state, machine.name)) + '. Last preventive maintenance: ' + lastPm(machine.name) + '.';
+    const probabilityTable = 'Daily breakdown probability by deterioration level: below 20%: 1%; 20–40%: 3%; 40–60%: 8%; 60–80%: 15%; 80–100%: 30%; 100% or more: 50%. ' +
+      'On a production day, the line’s breakdown probability is set by the machine with the highest deterioration level after any preventive maintenance that day.';
+    const bandLine = machine => machine.name + ': deterioration level ' + levelFormat.format(machineLevel(state, machine.name)) + ', breakdown probability ' +
+      Math.round(breakdownProbability(machineLevel(state, machine.name)) * 100) + '%.';
+    const pmRule = 'Preventive maintenance takes ' + pmHours + ' h per machine, is done before production starts, and counts toward the ' + dailyHours +
+      ' h of daily production time. It resets the machine’s produced quantity since last preventive maintenance to 0. Add it to the daily plan with “+ Add preventive maintenance”.';
+    const pmCosts = 'Preventive maintenance cost per event: ' + selected.map(machine => machine.name + ' $' + machine.pmCost).join(', ') + '.';
+    const breakdownRule = 'A breakdown stops the line for the whole day, and no production is completed that day. The machine that broke down is repaired and its produced quantity since last preventive maintenance is reset to 0. ' +
+      'Breakdowns are checked only on days with production.';
+    const repairCosts = 'Repair cost per breakdown: ' + selected.map(machine => machine.name + ' $' + machine.repairCost).join(', ') + '.';
+    const history = state.productionHistory.filter(day => day.breakdown);
+    const breakdownHistory = 'Breakdowns this episode: ' + (history.length
+      ? history.map(day => day.breakdown.machine + ' on ' + longDate(day.date)).join('; ') + '.' : 'none.');
+    const parts = [];
+    let topic;
+    if (probabilityWords) {
+      parts.push(probabilityTable, ...selected.map(bandLine));
+      topic = 'breakdown-probability';
+    }
+    if (pmWords && !breakdownWords) {
+      if (costWords) parts.push(pmCosts);
+      else if (durationWords) parts.push(pmRule);
+      else if (!probabilityWords) parts.push(pmRule, pmCosts);
+      topic ??= 'preventive-maintenance';
+    }
+    if (breakdownWords && !probabilityWords) {
+      if (costWords && !/\b(HAPPEN\w*|WHAT IF|IF)\b/.test(query)) parts.push(repairCosts);
+      else parts.push(breakdownRule, repairCosts, breakdownHistory);
+      topic ??= 'breakdown-repair';
+    }
+    if (pmWords && breakdownWords && costWords && !parts.includes(pmCosts)) parts.push(pmCosts);
+    if (costWords && !pmWords && !breakdownWords) parts.push(pmCosts, repairCosts);
+    if (thresholdWords && !statusWords) {
+      parts.push('PM threshold: ' + selected.map(machine => machine.name + ' ' + feet(machine.threshold)).join(', ') + '.');
+      topic ??= 'machine-status';
+    }
+    if (statusWords || !parts.length) {
+      parts.push(...selected.map(statusLine));
+      topic ??= 'machine-status';
+    }
+    return reply('answered', parts.join(' '), [], topic ?? 'machine-costs');
+  }
   // How results are measured: on-time preparation rate, prepared order profitability, or both.
   // Only the rules are given; the participant's own rate or profit is not calculated here.
   const timelinessRule = 'On-time preparation rate = number of orders prepared on or before their production due date ÷ ' +
     'number of orders due by the end of the episode, including both prepared and unprepared orders.';
   const profitRule = 'Prepared order profitability = revenue (market price × order quantity) − cost (unit cost × order quantity) − late preparation penalty, ' +
-    'counted for prepared orders only.';
+    'counted for prepared orders only. Episode profit = total prepared order profitability − preventive maintenance costs − repair costs.';
   if (/\bTIMELINESS\b|\bPUNCTUALITY\b|\bON[ -]?TIME\b.*\b(RATES?|PERCENT\w*|RATIO|SHARE|MEASURE\w*|CALCULAT\w*|COMPUTED|DEFINED|COUNTED)\b/.test(query)) {
     return reply('answered', timelinessRule, [], 'timeliness-rule');
   }
@@ -921,7 +1129,7 @@ function answerInformationRequest(question, state, previousRequest) {
   // "How is profit calculated?" or "How much do we earn?" with no product named.
   if ((earnings || /\bPROFIT\w*\b/.test(query)) && !products.length && !orders.length) {
     return reply('answered', 'Profit is counted for prepared orders only: revenue (market price × order quantity) − cost (unit cost × order quantity) − late preparation penalty. ' +
-      'Orders not prepared by the end of the episode add no revenue and no penalty.', [], 'profit-rule');
+      'Orders not prepared by the end of the episode add no revenue and no penalty. Episode profit = total prepared order profitability − preventive maintenance costs − repair costs.', [], 'profit-rule');
   }
   if (raw && (cost || price)) return reply('unsupported', 'Raw material price and cost information is unavailable.');
   if (cost || price || earnings || ['unit-cost','market-price','product-financials'].includes(previousTopic)) {
@@ -1182,7 +1390,7 @@ byId('start-episode').addEventListener('click', () => {
   participantId = participantInput.value.trim();
   if (!participantId) return;
   episodeStartedAt = new Date();
-  logEvent('episode_start', {detail:'Participant ID ' + participantId});
+  logEvent('episode_start', {detail:'Participant ID ' + participantId, machineStatus:describeMachines(simulation.machines)});
   logEvent('day_start');
   byId('welcome').hidden = true;
   byId('scheduling').hidden = false;
