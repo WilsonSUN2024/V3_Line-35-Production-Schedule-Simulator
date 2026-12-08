@@ -60,7 +60,7 @@ dialog::backdrop{background:#181a1e55}
 </style>
 </head>
 <body>
-<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener" hidden>Research Parameters</a><span>Episode 1 of 4</span></div></nav></header>
+<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener">Research Parameters</a><span>Episode 1 of 4</span></div></nav></header>
 <main id="welcome">
   <article class="card welcome-card" aria-labelledby="welcome-title">
     <h1 id="welcome-title">Welcome to Line 35</h1>
@@ -134,7 +134,6 @@ dialog::backdrop{background:#181a1e55}
 </template>
 <script>
 const byId = id => document.getElementById(id);
-byId('research-parameters').hidden = location.protocol !== 'file:';
 // Episode 1 inputs supplied for V3. The raw balances use the sheet's equivalent feet.
 const dates = ['2022-07-11','2022-07-12','2022-07-13','2022-07-14','2022-07-15'];
 const dailyHours = 9;
