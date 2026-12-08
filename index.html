@@ -50,6 +50,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 table{border-collapse:collapse;width:100%;font-size:.9rem}
 th,td{border:1px solid #d3d4d7;padding:8px;text-align:left;white-space:nowrap}
 th{background:#eeeff1}
+.customer-orders th{white-space:normal}
+.customer-orders tr[data-prepared] td{background:#e7f5ea;border-color:#c6dfcb}
+.customer-orders tr[data-prepared] .order-status{color:#20542e;font-weight:700}
 .week-progress [data-completed]{border-color:#537894}
 #execution-status:empty{display:none}
 .time-breakdown{margin:0;padding-inline-start:16px;list-style:none}
@@ -105,8 +108,8 @@ dialog::backdrop{background:#181a1e55}
     </section>
     <section class="card" aria-labelledby="orders-title">
       <h2 id="orders-title">Customer Orders</h2>
-      <div class="table-wrap"><table>
-        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required raw material</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Production due date</th></tr></thead>
+      <div class="table-wrap"><table class="customer-orders">
+        <thead><tr><th scope="col">Order</th><th scope="col">Product</th><th scope="col">Required raw material</th><th scope="col" class="numeric">Quantity (ft)</th><th scope="col">Production due date</th><th scope="col">Status</th></tr></thead>
         <tbody id="customer-order-rows"></tbody>
       </table></div>
     </section>
@@ -434,6 +437,11 @@ function renderProductionDay() {
     for (const value of [order.id, order.product, materials[order.product],
       format.format(order.quantity), shortDate.format(new Date(order.due))]) row.insertCell().textContent = value;
     row.cells[3].className = 'numeric';
+    const prepared = Object.hasOwn(simulation.preparedOrders, order.id);
+    row.toggleAttribute('data-prepared', prepared);
+    const status = row.insertCell();
+    status.className = 'order-status';
+    status.textContent = prepared ? 'Prepared' : 'Open';
   }
   requestHistory.replaceChildren();
   questionInput.value = '';
