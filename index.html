@@ -16,7 +16,12 @@ nav div{display:flex;align-items:center;gap:20px}
 .welcome-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
 .welcome-card h1{margin-bottom:22px}
 .intro-content h2{margin:14px 0 2px}
-.welcome-card .start-row{display:flex;justify-content:flex-end;margin-top:20px}
+.welcome-card .start-row{display:flex;justify-content:flex-end;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:20px}
+.participant-field{flex:1;min-width:min(100%,220px);max-width:320px;margin-right:auto}
+.participant-field label{display:block;font-weight:600;margin-bottom:4px}
+.data-export{border-top:1px solid #dedfe2;margin-top:20px;padding-top:16px}
+.data-export h2{font-size:1.05rem}
+.data-export .submit-actions{margin-top:8px}
 main{padding-top:24px;padding-bottom:48px}
 h1{font-size:clamp(1.8rem,4vw,2.35rem);line-height:1.15;margin:4px 0 8px}
 h2{font-size:1.3rem;margin:0 0 10px}
@@ -64,9 +69,19 @@ th{background:#eeeff1}
 .actions{justify-content:space-between;border-top:1px solid #dedfe2;padding-top:12px;margin-top:auto}
 #add{align-self:flex-start;margin:12px 0 20px}
 output:not(:empty){display:block;margin-top:8px}
+.performance-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0}
+.metric{border:1px solid #c9cbd0;border-radius:9px;padding:17px;min-width:0}
+.metric h2{font-size:1.05rem;margin:0}
+.metric-value{display:block;font-size:2.2rem;font-weight:700;line-height:1.2;color:#103668;margin:6px 0 8px;font-variant-numeric:tabular-nums}
+.metric p{color:#50545a;margin:0}
+.profit-breakdown{margin-top:12px;font-size:.95rem}
+.profit-breakdown th{background:none;font-weight:400;white-space:normal}
+.profit-breakdown tr:last-child>*{font-weight:700}
+.performance-card .start-row{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:8px}
 dialog{width:min(860px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #c9cbd0;border-radius:9px;padding:24px}
 dialog::backdrop{background:#181a1e55}
-@media(max-width:760px){nav,main{padding-left:16px;padding-right:16px}.workspace{grid-template-columns:1fr}nav{flex-wrap:wrap;padding-top:10px;padding-bottom:10px}nav div{gap:12px}}
+@media(max-width:760px){nav,main{padding-left:16px;padding-right:16px}.workspace,.metrics{grid-template-columns:1fr}nav{flex-wrap:wrap;padding-top:10px;padding-bottom:10px}nav div{gap:12px}}
 </style>
 </head>
 <body>
@@ -88,7 +103,10 @@ dialog::backdrop{background:#181a1e55}
       <p>For an overview of how Line 35 operates, select <button class="link" data-explore type="button">Explore Line 35</button>.</p>
       <output data-explore-status role="status"></output>
     </div>
-    <div class="start-row"><button class="primary" id="start-episode" type="button">Start Episode 1</button></div>
+    <div class="start-row">
+      <div class="participant-field"><label for="participant-id">Participant ID</label><input id="participant-id" autocomplete="off" spellcheck="false" aria-describedby="participant-hint"><span class="muted" id="participant-hint">Enter your Participant ID to begin.</span></div>
+      <button class="primary" id="start-episode" type="button" disabled>Start Episode 1</button>
+    </div>
   </article>
 </main>
 <main id="scheduling" hidden>
@@ -134,6 +152,36 @@ dialog::backdrop{background:#181a1e55}
       <output id="plan-status" role="status"></output>
     </form>
   </div>
+</main>
+<main id="performance" hidden>
+  <article class="card performance-card" aria-labelledby="performance-title">
+    <h1 id="performance-title" tabindex="-1">Episode 1 performance</h1>
+    <p class="muted" id="performance-period"></p>
+    <div class="metrics">
+      <section class="metric" aria-labelledby="on-time-title">
+        <h2 id="on-time-title">On-time preparation rate</h2>
+        <span class="metric-value" id="on-time-rate"></span>
+        <p id="on-time-detail"></p>
+      </section>
+      <section class="metric" aria-labelledby="profit-title">
+        <h2 id="profit-title">Prepared order profitability</h2>
+        <span class="metric-value" id="profit-total"></span>
+        <p id="profit-detail"></p>
+        <table class="profit-breakdown" aria-label="Profit breakdown"><tbody>
+          <tr><th scope="row">Revenue</th><td class="numeric" id="profit-revenue"></td></tr>
+          <tr><th scope="row">Cost</th><td class="numeric" id="profit-cost"></td></tr>
+          <tr><th scope="row">Late preparation penalty</th><td class="numeric" id="profit-penalty"></td></tr>
+          <tr><th scope="row">Profit</th><td class="numeric" id="profit-net"></td></tr>
+        </tbody></table>
+      </section>
+    </div>
+    <section class="data-export" aria-labelledby="data-export-title">
+      <h2 id="data-export-title">Episode data</h2>
+      <p id="data-export-status"></p>
+      <div class="submit-actions"><button type="button" id="download-csv">Download CSV</button><button type="button" id="download-json">Download JSON</button></div>
+    </section>
+    <div class="start-row"><span class="muted" id="next-episode-note">Episode 2 is not available yet.</span><button class="primary" id="start-next-episode" type="button" disabled>Start Episode 2</button></div>
+  </article>
 </main>
 <dialog id="help" aria-labelledby="help-title">
   <h2 id="help-title">Instructions</h2>
@@ -392,6 +440,23 @@ function episodeResults(state) {
 
 let simulation = openingState();
 let informationRequests = [];
+
+// Data recording: every decision and action is logged with a timestamp, and the episode is exported as
+// CSV (one row per event) and JSON (all records) when it ends.
+const episodeNumber = 1;
+let participantId = '';
+let episodeStartedAt = null;
+let episodeCompletedAt = null;
+let eventLog = [];
+function logEvent(type, detail = {}) {
+  const now = new Date();
+  const complete = simulation.day >= dates.length;
+  eventLog.push({sequence:eventLog.length + 1, timestamp:now.toISOString(),
+    elapsedSeconds:episodeStartedAt ? Math.round((now - episodeStartedAt) / 100) / 10 : 0,
+    episode:episodeNumber, date:dates[Math.min(simulation.day, dates.length - 1)],
+    phase:complete ? 'complete' : simulation.phase, type, ...detail});
+}
+const describePlan = plan => plan.length ? plan.map(({product, quantity}) => product + ':' + quantity).join('; ') : 'none';
 const rows = byId('plan-rows');
 const format = new Intl.NumberFormat('en', {maximumFractionDigits:2});
 function formatDuration(minutes) {
@@ -455,6 +520,9 @@ function addRow() {
   const row = byId('plan-row').content.firstElementChild.cloneNode(true);
   rows.append(row);
   row.querySelector('.remove-row').addEventListener('click', () => {
+    logEvent('plan_row_removed', {detail:'Row ' + (row.sectionRowIndex + 1) + ': ' +
+      (row.querySelector('select').value || 'no product') + ', ' +
+      (row.querySelector('input').value ? row.querySelector('input').value + ' ft' : 'no quantity')});
     row.remove();
     if (!rows.rows.length) addRow();
     numberRows();
@@ -519,6 +587,9 @@ function submitProduction(plan) {
   simulation = result.state;
   const day = simulation.productionHistory.at(-1);
   day.informationRequests = informationRequests;
+  day.productionSubmittedAt = new Date().toISOString();
+  logEvent('production_submitted', {plan:describePlan(plan), productionHours:Math.round(day.productionHours * 1000) / 1000,
+    changeoverMinutes:day.changeoverMinutes, totalHours:Math.round(day.hours * 1000) / 1000});
   const output = day.production.reduce((total, entry) => total + entry.actualFt, 0);
   for (const control of rows.querySelectorAll('select, input, button')) control.disabled = true;
   byId('add').disabled = true;
@@ -536,7 +607,10 @@ function submitProduction(plan) {
     (day.changeoverMinutes ? ', plus ' + format.format(day.changeoverMinutes) + ' min of changeover.' : '.');
 }
 
-byId('add').addEventListener('click', () => addRow().querySelector('select').focus());
+byId('add').addEventListener('click', () => {
+  addRow().querySelector('select').focus();
+  logEvent('plan_row_added', {detail:'Row ' + rows.rows.length});
+});
 byId('plan').addEventListener('input', () => {
   renderPlannedTime();
   byId('plan-status').textContent = '';
@@ -591,10 +665,88 @@ byId('assign-inventory').addEventListener('click', () => {
     }
   }
   updateAssignmentSelection();
+  logEvent('preparation_opened', {orders:orders.map(order => order.id).join('; ')});
   assignmentDialog.showModal();
 });
 assignmentForm.addEventListener('change', updateAssignmentSelection);
-byId('close-assignment').addEventListener('click', () => assignmentDialog.close());
+byId('close-assignment').addEventListener('click', () => {
+  logEvent('preparation_back');
+  assignmentDialog.close();
+});
+// Escape closes the dialog without a decision.
+assignmentDialog.addEventListener('cancel', () => logEvent('preparation_back', {detail:'Escape key'}));
+const currency = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
+const percent = new Intl.NumberFormat('en', {style:'percent', maximumFractionDigits:1});
+const csvColumns = [
+  ['participant_id', () => participantId], ['episode', event => event.episode], ['sequence', event => event.sequence],
+  ['timestamp', event => event.timestamp], ['elapsed_seconds', event => event.elapsedSeconds],
+  ['sim_date', event => event.date], ['phase', event => event.phase], ['event_type', event => event.type],
+  ['request_sequence', event => event.requestSequence], ['question', event => event.question],
+  ['answer_outcome', event => event.outcome], ['answer_topic', event => event.topic], ['answer_text', event => event.answer],
+  ['production_plan', event => event.plan], ['production_hours', event => event.productionHours],
+  ['changeover_minutes', event => event.changeoverMinutes], ['total_hours', event => event.totalHours],
+  ['orders', event => event.orders], ['detail', event => event.detail],
+  ['on_time_count', event => event.onTimeCount], ['due_count', event => event.dueCount],
+  ['on_time_rate', event => event.onTimeRate], ['prepared_count', event => event.preparedCount],
+  ['revenue', event => event.revenue], ['cost', event => event.cost], ['penalty', event => event.penalty],
+  ['profit', event => event.profit],
+];
+function csvCell(value) {
+  if (value === undefined || value === null) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+}
+function episodeCsv() {
+  const lines = [csvColumns.map(([name]) => name).join(',')];
+  for (const event of eventLog) lines.push(csvColumns.map(([, read]) => csvCell(read(event))).join(','));
+  // A byte-order mark lets Excel read the file as UTF-8.
+  return '\ufeff' + lines.join('\r\n') + '\r\n';
+}
+function episodeJson() {
+  return JSON.stringify({participantId, episode:episodeNumber,
+    startedAt:episodeStartedAt?.toISOString() ?? null, completedAt:episodeCompletedAt?.toISOString() ?? null,
+    exportedAt:new Date().toISOString(), userAgent:navigator.userAgent,
+    results:simulation.results ?? null, days:simulation.productionHistory, events:eventLog}, null, 2);
+}
+function exportFileName(extension) {
+  return 'Line35_' + (participantId.replace(/[^A-Za-z0-9_-]+/g, '_') || 'participant') + '_Episode' + episodeNumber + '.' + extension;
+}
+function downloadFile(name, content, type) {
+  const url = URL.createObjectURL(new Blob([content], {type}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function exportEpisodeData() {
+  downloadFile(exportFileName('csv'), episodeCsv(), 'text/csv;charset=utf-8');
+  downloadFile(exportFileName('json'), episodeJson(), 'application/json');
+  byId('data-export-status').textContent = 'Your episode data was downloaded to this computer as ' +
+    exportFileName('csv') + ' and ' + exportFileName('json') + '. If the files did not download, use the buttons below.';
+}
+byId('download-csv').addEventListener('click', () => downloadFile(exportFileName('csv'), episodeCsv(), 'text/csv;charset=utf-8'));
+byId('download-json').addEventListener('click', () => downloadFile(exportFileName('json'), episodeJson(), 'application/json'));
+// Episode performance: the two outcome measures, with a short breakdown of profit.
+function showPerformance(results) {
+  byId('performance-period').textContent = dateLabel.format(new Date(dates[0])) + ' – ' +
+    dateLabel.format(new Date(dates.at(-1)));
+  byId('on-time-rate').textContent = results.onTimePreparationRate === null ? '—' : percent.format(results.onTimePreparationRate);
+  byId('on-time-detail').textContent = results.onTimeCount + ' of ' + results.dueInEpisodeCount +
+    ' orders due by ' + dateLabel.format(new Date(dates.at(-1))) + ' were prepared on or before their production due date.';
+  byId('profit-total').textContent = currency.format(results.profit);
+  byId('profit-detail').textContent = 'From ' + results.preparedCount +
+    (results.preparedCount === 1 ? ' prepared order.' : ' prepared orders.');
+  byId('profit-revenue').textContent = currency.format(results.revenue);
+  byId('profit-cost').textContent = '−' + currency.format(results.cost);
+  byId('profit-penalty').textContent = results.penalty ? '−' + currency.format(results.penalty) : currency.format(0);
+  byId('profit-net').textContent = currency.format(results.profit);
+  byId('scheduling').hidden = true;
+  byId('performance').hidden = false;
+  byId('performance-title').focus();
+}
 function finishPreparation(orderIds) {
   const result = prepareOrders(simulation, orderIds);
   if (result.error) {
@@ -603,6 +755,8 @@ function finishPreparation(orderIds) {
   }
   const day = simulation.productionHistory.at(-1);
   day.preparedOrderIds = result.selections;
+  day.preparationConfirmedAt = new Date().toISOString();
+  logEvent(result.selections.length ? 'orders_prepared' : 'preparation_skipped', {orders:result.selections.join('; ')});
   day.finishedAfterPreparation = {...result.finished};
   const nextDay = simulation.day + 1;
   const raw = {...simulation.raw};
@@ -619,7 +773,18 @@ function finishPreparation(orderIds) {
   byId('plan-status').textContent = result.selections.length
     ? 'Orders prepared on ' + shortDate.format(new Date(day.date)) + ': ' + result.selections.join(', ') + '.'
     : 'No orders prepared on ' + shortDate.format(new Date(day.date)) + '.';
-  byId('schedule-title').focus();
+  if (simulation.results) {
+    episodeCompletedAt = new Date();
+    const results = simulation.results;
+    logEvent('episode_complete', {onTimeCount:results.onTimeCount, dueCount:results.dueInEpisodeCount,
+      onTimeRate:results.onTimePreparationRate, preparedCount:results.preparedCount, revenue:results.revenue,
+      cost:results.cost, penalty:results.penalty, profit:results.profit});
+    showPerformance(results);
+    exportEpisodeData();
+  } else {
+    logEvent('day_start');
+    byId('schedule-title').focus();
+  }
 }
 assignmentForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -976,7 +1141,8 @@ byId('request-form').addEventListener('submit', event => {
   const question = questionInput.value;
   if (!question.trim() || simulation.day >= dates.length) return;
   const record = {
-    episode: 1,
+    episode: episodeNumber,
+    timestamp: new Date().toISOString(),
     date: dates[simulation.day],
     phase: simulation.phase,
     sequence: informationRequests.length + 1,
@@ -984,6 +1150,9 @@ byId('request-form').addEventListener('submit', event => {
     ...answerInformationRequest(question, simulation, informationRequests.at(-1)),
   };
   informationRequests.push(record);
+  logEvent('information_request', {requestSequence:record.sequence, question:record.question,
+    outcome:record.outcome, topic:record.topic, answer:record.text +
+      (record.inventory.length ? ' ' + record.inventory.map(entry => entry.product + ': ' + entry.quantityFt + ' ft').join('; ') : '')});
   appendInformationReply(record);
   questionInput.value = '';
   requestButton.disabled = true;
@@ -993,13 +1162,28 @@ renderProductionDay();
 const welcomeContent = byId('welcome-content');
 const helpContent = byId('help-content');
 helpContent.replaceChildren(...Array.from(welcomeContent.children, element => element.cloneNode(true)));
-byId('instructions').addEventListener('click', () => byId('help').showModal());
+byId('instructions').addEventListener('click', () => {
+  logEvent('instructions_opened');
+  byId('help').showModal();
+});
+byId('help').addEventListener('close', () => logEvent('instructions_closed'));
+byId('research-parameters').addEventListener('click', () => logEvent('research_parameters_opened'));
 for (const content of [welcomeContent, helpContent]) {
   content.querySelector('[data-explore]').addEventListener('click', () => {
+    if (content === helpContent) logEvent('explore_line35_clicked', {detail:'Instructions'});
     content.querySelector('[data-explore-status]').textContent = 'The Line 35 overview is coming soon.';
   });
 }
+const participantInput = byId('participant-id');
+participantInput.addEventListener('input', () => {
+  byId('start-episode').disabled = !participantInput.value.trim();
+});
 byId('start-episode').addEventListener('click', () => {
+  participantId = participantInput.value.trim();
+  if (!participantId) return;
+  episodeStartedAt = new Date();
+  logEvent('episode_start', {detail:'Participant ID ' + participantId});
+  logEvent('day_start');
   byId('welcome').hidden = true;
   byId('scheduling').hidden = false;
   byId('schedule-navigation').hidden = false;
