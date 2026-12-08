@@ -13,6 +13,8 @@ nav{min-height:69px;display:flex;align-items:center;justify-content:space-betwee
 nav strong{font-size:1.35rem}
 nav div{display:flex;align-items:center;gap:20px}
 [hidden]{display:none!important}
+.jump-field{display:flex;align-items:center;gap:8px;margin-left:auto;padding:4px 10px;border:1px dashed #b8860b;border-radius:6px;background:#fff8e6;color:#6b4e00;font-size:.9rem;white-space:nowrap}
+.jump-field select{width:auto;padding:4px 8px}
 .welcome-card{max-width:860px;margin:24px auto 0;padding:clamp(20px,4vw,32px)}
 .welcome-card h1{margin-bottom:22px}
 .intro-content h2{margin:14px 0 2px}
@@ -106,7 +108,7 @@ dialog::backdrop{background:#181a1e55}
 </style>
 </head>
 <body>
-<header><nav><strong>Line 35 Production Scheduling</strong><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener">Research Parameters</a><span id="episode-label">Episode 1 of 4</span></div></nav></header>
+<header><nav><strong>Line 35 Production Scheduling</strong><label id="episode-jump-field" class="jump-field" hidden>Jump to episode <select id="episode-jump"><option value="">Select</option><option value="1">Episode 1</option><option value="2">Episode 2</option><option value="3">Episode 3</option><option value="4">Episode 4</option></select></label><div id="schedule-navigation" hidden><button id="instructions" class="link" type="button">Instructions</button><a id="research-parameters" class="link" href="v3-parameters.html" target="_blank" rel="noopener">Research Parameters</a><span id="episode-label">Episode 1 of 4</span></div></nav></header>
 <main id="welcome">
   <article class="card welcome-card" aria-labelledby="welcome-title">
     <h1 id="welcome-title">Welcome to Line 35</h1>
@@ -1045,31 +1047,53 @@ function exportEpisodeData() {
     exportFileName('csv') + ' and ' + exportFileName('json') + '. If the files did not download, use the buttons below.';
 }
 // Start the next episode: a fresh week with the same participant ID.
-byId('start-next-episode').addEventListener('click', () => {
-  if (episodeNumber >= totalEpisodes) {
-    showSummary();
-    return;
-  }
-  const index = episodes.findIndex(episode => episode.number === episodeNumber + 1);
-  if (index < 0) return;
+// Start an episode from its first day: a fresh week with the same participant ID.
+function startEpisode(index, detail = '') {
   loadEpisode(index);
   simulation = openingState();
   informationRequests = [];
   eventLog = [];
   episodeStartedAt = new Date();
   episodeCompletedAt = null;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   byId('episode-label').textContent = 'Episode ' + episodeNumber + ' of ' + totalEpisodes;
   byId('execution-status').textContent = '';
-  byId('execution-status').classList.remove('breakdown');
+  byId('execution-status').classList.remove('breakdown', 'notice');
   byId('data-export-status').textContent = '';
-  byId('performance').hidden = true;
+  for (const id of ['welcome', 'performance', 'summary']) byId(id).hidden = true;
   byId('scheduling').hidden = false;
-  logEvent('episode_start', {detail:'Participant ID ' + participantId, machineStatus:describeMachines(simulation.machines)});
+  byId('schedule-navigation').hidden = false;
+  logEvent('episode_start', {detail:'Participant ID ' + participantId + (detail ? '; ' + detail : ''), machineStatus:describeMachines(simulation.machines)});
   logEvent('day_start');
   startDayEvents();
   renderProductionDay();
   byId('plan-status').textContent = 'Episode ' + episodeNumber + ' has started.';
+  byId('episode-jump').value = String(episodeNumber);
   byId('schedule-title').focus();
+}
+byId('start-next-episode').addEventListener('click', () => {
+  if (episodeNumber >= totalEpisodes) {
+    showSummary();
+    return;
+  }
+  const index = episodes.findIndex(episode => episode.number === episodeNumber + 1);
+  if (index >= 0) startEpisode(index);
+});
+// Research tools: jump to the start of any episode to check its design.
+// While testing, SHOW_RESEARCH_TOOLS is true and the jump control is always visible.
+// Before giving the simulator to participants, set it to false: the control then appears only with ?mode=research.
+const SHOW_RESEARCH_TOOLS = true;
+const researchMode = SHOW_RESEARCH_TOOLS || new URLSearchParams(location.search).get('mode') === 'research';
+byId('episode-jump-field').hidden = !researchMode;
+byId('episode-jump').addEventListener('change', event => {
+  const index = episodes.findIndex(episode => String(episode.number) === event.target.value);
+  if (index < 0) return;
+  if (!window.confirm('Start Episode ' + episodes[index].number + ' from Monday? Progress in the current episode will be lost.')) {
+    event.target.value = episodeStartedAt ? String(episodeNumber) : '';
+    return;
+  }
+  participantId = byId('participant-id').value.trim() || participantId || 'researcher';
+  startEpisode(index, 'research mode jump');
 });
 byId('download-csv').addEventListener('click', () => downloadFile(exportFileName('csv'), episodeCsv(), 'text/csv;charset=utf-8'));
 byId('download-json').addEventListener('click', () => downloadFile(exportFileName('json'), episodeJson(), 'application/json'));
@@ -1321,6 +1345,8 @@ function finishPreparation(orderIds) {
       onTimeRate:results.onTimePreparationRate, preparedCount:results.preparedCount, revenue:results.revenue,
       cost:results.cost, penalty:results.penalty, orderProfit:results.orderProfit, pmCost:results.pmCost,
       repairCost:results.repairCost, profit:results.profit, machineStatus:describeMachines(simulation.machines)});
+    const earlier = episodeArchive.findIndex(entry => entry.number === episodeNumber);
+    if (earlier >= 0) episodeArchive.splice(earlier, 1);
     episodeArchive.push({number:episodeNumber, results, events:[...eventLog], days:simulation.productionHistory,
       dates:[...dates], customerOrders, rawArrivals, preparedOrders:{...simulation.preparedOrders}});
     showPerformance(results);
