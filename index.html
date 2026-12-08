@@ -356,6 +356,40 @@ function prepareOrders(state, orderIds) {
   return {finished, preparedOrders, selections};
 }
 
+// Prepared order profitability = revenue − cost − penalty, for orders that have been prepared.
+// Revenue = market price × quantity. Cost = unit cost × quantity.
+// Penalty = revenue × 1% × days late, where days late counts calendar days from the production
+// due date to the preparation date (0 when prepared on or before the due date).
+// Orders not prepared by the end of the episode earn no revenue and carry no penalty.
+const latePenaltyRate = 0.01;
+const toCents = amount => Math.round(amount * 100) / 100;
+function daysBetween(from, to) {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 864e5);
+}
+function orderProfitability(order, preparedDate) {
+  const {price, cost} = productFinancials[order.product];
+  const revenue = toCents(Number(price) * order.quantity);
+  const orderCost = toCents(Number(cost) * order.quantity);
+  const daysLate = Math.max(0, daysBetween(order.due, preparedDate));
+  const penalty = toCents(revenue * latePenaltyRate * daysLate);
+  return {id:order.id, product:order.product, quantity:order.quantity, due:order.due, preparedDate,
+    revenue, cost:orderCost, daysLate, penalty, profit:toCents(revenue - orderCost - penalty)};
+}
+function episodeResults(state) {
+  const orders = customerOrders.filter(order => Object.hasOwn(state.preparedOrders, order.id))
+    .map(order => orderProfitability(order, state.preparedOrders[order.id]));
+  const sum = key => toCents(orders.reduce((total, order) => total + order[key], 0));
+  // On-time preparation rate = orders prepared on or before their production due date ÷ orders due by the
+  // end of the episode (prepared or not). Only orders due by the end of the episode count in either number,
+  // so an order due after the episode that is prepared early does not raise the rate.
+  const episodeEnd = dates.at(-1);
+  const dueOrders = customerOrders.filter(order => order.due <= episodeEnd);
+  const onTimeDueCount = orders.filter(order => order.due <= episodeEnd && order.daysLate === 0).length;
+  return {orders, revenue:sum('revenue'), cost:sum('cost'), penalty:sum('penalty'), profit:sum('profit'),
+    preparedCount:orders.length, onTimeCount:onTimeDueCount, dueInEpisodeCount:dueOrders.length,
+    onTimePreparationRate:dueOrders.length ? onTimeDueCount / dueOrders.length : null};
+}
+
 let simulation = openingState();
 let informationRequests = [];
 const rows = byId('plan-rows');
@@ -577,6 +611,8 @@ function finishPreparation(orderIds) {
   }
   simulation = {...simulation, day:nextDay, raw, phase:'production',
     finished:result.finished, preparedOrders:result.preparedOrders};
+  // Record the episode's profitability once the last day is finished.
+  if (nextDay === dates.length) simulation.results = episodeResults(simulation);
   informationRequests = [];
   assignmentDialog.close();
   renderProductionDay();
@@ -597,10 +633,34 @@ const questionInput = byId('question');
 const requestButton = byId('request-button');
 const requestHistory = byId('request-history');
 
+// Every product code the data mentions. Used to normalize "D3510 GA" or "3510GA" to D3510GA.
+const knownProducts = new Set([...Object.keys(rates), ...Object.keys(materials),
+  ...Object.keys(productFinancials), ...Object.keys(openingFinished)]);
+// Products participants can schedule. Used to resolve a partial code such as "D3510".
+const offeredProducts = Object.keys(openingFinished);
+
+function normalizeQuestion(question) {
+  return question.toUpperCase()
+    // "D3510 GA", "d3510ga", "3510GA" → D3510GA, only when the result is a known product.
+    .replace(/\b(?:D\s?)?35\d{2}(?:\s?[A-Z]{1,3}\d{0,2})?\b/g, match => {
+      const code = 'D' + match.replace(/^D/, '').replace(/\s/g, '');
+      return knownProducts.has(code) ? code : match;
+    })
+    // "CO1", "CO 01", "co-1" → CO001
+    .replace(/\bCO\s?-?\s?0*(\d{1,3})\b/g, (match, number) => 'CO' + number.padStart(3, '0'));
+}
+
+function addDays(date, days) {
+  return new Date(Date.parse(date) + days * 864e5).toISOString().slice(0, 10);
+}
+
 function answerInformationRequest(question, state, previousRequest) {
-  const query = question.toUpperCase();
-  const orders = [...new Set(query.match(/\bCO\s*\d+\b/g) ?? [])].map(code => code.replace(/\s/g, ''));
-  const products = [...new Set(query.match(/\bD35[A-Z0-9]+(?:-[A-Z0-9]+)*\b/g) ?? [])];
+  const query = normalizeQuestion(question);
+  const productPattern = /\bD35[A-Z0-9]+(?:-[A-Z0-9]+)*\b/g;
+  const orders = [...new Set(query.match(/\bCO\d{3}\b/g) ?? [])];
+  let products = [...new Set(query.match(productPattern) ?? [])];
+  // Text outside product and order codes, so the "GA" in "D3510 GA" is not read as galvanized coil.
+  const otherText = query.replace(productPattern, ' ').replace(/\bCO\d{3}\b/g, ' ');
   const stock = /\b(INVENTORY|STOCK|ON HAND|AVAILABLE|ENOUGH|HOW MUCH|HOW MANY|HAVE|QUANTITY|QUANTITIES)\b/.test(query);
   const finished = /\b(FINISHED GOODS?|FINISHED PRODUCTS?|FG)\b/.test(query);
   const rawCodes = query.match(/\b5\.210[A-Z0-9]+\b/g) ?? [];
@@ -609,19 +669,47 @@ function answerInformationRequest(question, state, previousRequest) {
     [/\b(GA|GALVANI[ZS]ED)\b/, '5.210GA20'],
     [/\b(S4|STAINLESS)\b/, '5.210S422'],
   ];
+  const aliasCodes = rawAliases.filter(([pattern]) => pattern.test(otherText)).map(([, code]) => code);
+  const orderWords = /\b(ORDERS?|DUE|DEADLINES?)\b/.test(query);
+  const deliveries = /\b(ARRIV\w*|DELIVER\w*|RECEIPTS?|INCOMING|COMING|REPLENISH\w*|RESTOCK\w*)\b/.test(query);
   const raw = rawCodes.length || /\b(RAW MATERIALS?|COILS?)\b/.test(query) ||
-    (!finished && (stock || /\b(ARRIV\w*|DELIVER\w*|COMING)\b/.test(query)) &&
-      rawAliases.some(([pattern]) => pattern.test(query)));
+    (!finished && (stock || deliveries) && aliasCodes.length > 0) ||
+    // "When is the next delivery?" with no material named: report every scheduled raw material delivery.
+    (deliveries && !finished && !orderWords && !orders.length && !products.length);
   const advice = /\b(WHAT SHOULD|WHICH SHOULD|SHOULD I|SHOULD WE|RECOMMEND|PRIORITIZE|BEST PLAN)\b/.test(query);
   const changeover = /\b(CHANGE[ -]?OVERS?|SET[ -]?UP TIME|SWITCH(?:ING)? FROM|SWITCH(?:ING)? BETWEEN)\b/.test(query);
   const cost = /\bCOSTS?\b/.test(query);
-  const price = /\bPRICE[S]?\b/.test(query);
+  const price = /\b(PRICES?|SELLING PRICE|SALES? PRICE)\b/.test(query);
+  const earnings = /\b(EARN\w*|REVENUE|PROFIT\w*|MARGINS?|MONEY|WORTH)\b/.test(query);
   const followUp = /^(?:(?:AND\s+)?(?:WHAT\s+ABOUT|HOW\s+ABOUT|AND)\s+)?D35[A-Z0-9]+(?:-[A-Z0-9]+)*[?.!]?\s*$/.test(query.trim());
   const previousTopic = followUp ? previousRequest?.topic : null;
   const reply = (outcome, text, inventory = [], topic = null) => ({outcome, text, inventory, topic});
   const feet = quantity => format.format(quantity) + ' ft';
+  const today = dates[state.day];
+  const longDate = date => dateLabel.format(new Date(date));
+  const visibleOrders = customerOrders.filter(order => order.arrival <= today);
+  const orderStatus = order => Object.hasOwn(state.preparedOrders, order.id) ? 'Prepared' : 'Open';
+  const plural = days => days + (days === 1 ? ' day' : ' days');
+  // Overdue status: calendar days past the production due date.
+  const lateness = order => {
+    const preparedDate = state.preparedOrders[order.id];
+    if (preparedDate) {
+      const late = daysBetween(order.due, preparedDate);
+      return 'Prepared on ' + longDate(preparedDate) + (late > 0 ? ', ' + plural(late) + ' late.' : ', on time.');
+    }
+    const overdue = daysBetween(order.due, today);
+    return overdue > 0 ? 'Open, overdue by ' + plural(overdue) + '.' : 'Open, not overdue.';
+  };
 
   if (advice) return reply('unsupported', 'I can provide operational facts. What information would you like to check?');
+
+  // A partial code such as "D3510" matches more than one product.
+  for (const product of products.filter(code => !knownProducts.has(code))) {
+    const matches = offeredProducts.filter(code => code.startsWith(product));
+    if (matches.length > 1) return reply('clarification', 'Which product do you mean: ' + matches.join(', ') + '?');
+    if (matches.length === 1) products = products.map(code => code === product ? matches[0] : code);
+  }
+
   if (changeover) {
     const pair = query.match(/\bFROM\s+(D35[A-Z0-9-]+)\s+TO\s+(D35[A-Z0-9-]+)\b/);
     if (!pair && products.length !== 2) {
@@ -637,43 +725,133 @@ function answerInformationRequest(question, state, previousRequest) {
     const text = from + ' → ' + to + ': ' + minutes + ' min.';
     return reply('answered', !pair && reverse !== minutes ? text + ' ' + to + ' → ' + from + ': ' + reverse + ' min.' : text, [], 'changeover');
   }
+  // How results are measured: on-time preparation rate, prepared order profitability, or both.
+  // Only the rules are given; the participant's own rate or profit is not calculated here.
+  const timelinessRule = 'On-time preparation rate = number of orders prepared on or before their production due date ÷ ' +
+    'number of orders due by the end of the episode, including both prepared and unprepared orders.';
+  const profitRule = 'Prepared order profitability = revenue (market price × order quantity) − cost (unit cost × order quantity) − late preparation penalty, ' +
+    'counted for prepared orders only.';
+  if (/\bTIMELINESS\b|\bPUNCTUALITY\b|\bON[ -]?TIME\b.*\b(RATES?|PERCENT\w*|RATIO|SHARE|MEASURE\w*|CALCULAT\w*|COMPUTED|DEFINED|COUNTED)\b/.test(query)) {
+    return reply('answered', timelinessRule, [], 'timeliness-rule');
+  }
+  if (/\b(EVALUAT\w*|SCOR\w*|GRADED|JUDGED|PERFORMANCE|ASSESS\w*|RESULTS?)\b/.test(query) && !products.length && !orders.length) {
+    return reply('answered', 'Results for each episode are measured by two outcomes. ' + timelinessRule + ' ' + profitRule, [], 'results-rule');
+  }
+  // Late penalty rule, with each named order's due date and overdue days. Penalty amounts are not calculated here.
+  // Ways of saying an order is late: "late", "overdue", "over / past / after / beyond the due date", "miss the deadline".
+  const lateWords = /\b(LATE|LATER|LATENESS|OVERDUE|DELAY\w*|MISS\w*|EXCEED\w*)\b/.test(query) ||
+    /\b(OVER|PAST|PASS\w*|AFTER|BEYOND|BEHIND)\s+(?:THE\s+|ITS\s+|THEIR\s+)?(?:PRODUCTION\s+)?(DUE|DEADLINES?|SCHEDULE)\b/.test(query) ||
+    /\b(CAN[’']?T|CANNOT|NOT|DON[’']?T|DOESN[’']?T|FAIL\w*)\b.*\b(ON TIME|IN TIME|BY THE DUE|BY ITS DUE)\b/.test(query);
+  const penaltyQuestion = /\b(PENALT\w*|PENALI[SZ]\w*|LATE FEES?|FINE[SD]?|PUNISH\w*)\b/.test(query) ||
+    (lateWords && /\b(IF|WHAT HAPPENS|WHAT WILL HAPPEN|HAPPEN\w*|CONSEQUENCES?|COST|LOSE|EFFECT|IMPACT)\b/.test(query));
+  if (penaltyQuestion) {
+    const rule = 'Late preparation penalty: 1% of the order’s revenue for each calendar day the order is prepared after its production due date. ' +
+      'Revenue = market price × order quantity. Orders prepared on or before their due date have no penalty.';
+    const details = orders.map(id => {
+      const order = visibleOrders.find(entry => entry.id === id);
+      return order ? order.id + ': production due ' + longDate(order.due) + '. ' + lateness(order) : id + ' is unavailable today.';
+    }).join(' ');
+    return reply('answered', rule + (details ? ' ' + details : ''), [], 'penalty');
+  }
+  // "How is profit calculated?" or "How much do we earn?" with no product named.
+  if ((earnings || /\bPROFIT\w*\b/.test(query)) && !products.length && !orders.length) {
+    return reply('answered', 'Profit is counted for prepared orders only: revenue (market price × order quantity) − cost (unit cost × order quantity) − late preparation penalty. ' +
+      'Orders not prepared by the end of the episode add no revenue and no penalty.', [], 'profit-rule');
+  }
   if (raw && (cost || price)) return reply('unsupported', 'Raw material price and cost information is unavailable.');
-  if (cost || price || ['unit-cost','market-price','product-financials'].includes(previousTopic)) {
+  if (cost || price || earnings || ['unit-cost','market-price','product-financials'].includes(previousTopic)) {
     const fields = [];
-    if (cost || (!price && previousTopic !== 'market-price')) fields.push(['cost','Unit cost']);
-    if (price || (!cost && previousTopic !== 'unit-cost')) fields.push(['price','Market price']);
+    // Questions about earnings, profit or margin get both the price and the cost.
+    if (cost || earnings || (!price && previousTopic !== 'market-price')) fields.push(['cost','Unit cost']);
+    if (price || earnings || (!cost && previousTopic !== 'unit-cost')) fields.push(['price','Market price']);
     const topic = fields.length === 2 ? 'product-financials' : fields[0][0] === 'cost' ? 'unit-cost' : 'market-price';
-    if (!products.length) return reply('clarification', 'Which product would you like to check?', [], topic);
-    const text = products.map(product => {
+    // "How much will I earn from CO001?" uses the order's product.
+    const financialProducts = products.length ? products : [...new Set(orders
+      .map(id => visibleOrders.find(order => order.id === id)?.product).filter(Boolean))];
+    if (!financialProducts.length) return reply('clarification', 'Which product would you like to check?', [], topic);
+    const text = financialProducts.map(product => {
       const values = productFinancials[product];
       return values ? product + ' — ' + fields.map(([key, label]) => label + ': $' + values[key] + '/ft').join(' · ') + '.'
         : 'Product price and cost data for ' + product + ' are unavailable.';
     }).join(' ');
-    return reply(products.every(product => Object.hasOwn(productFinancials, product)) ? 'answered' : 'unavailable', text, [], topic);
+    return reply(financialProducts.every(product => Object.hasOwn(productFinancials, product)) ? 'answered' : 'unavailable', text, [], topic);
+  }
+  // "What raw material does D3550AL10 use?" asks which material, not how much is in stock.
+  const whichMaterial = /\b(WHAT|WHICH)\b/.test(query) && /\b(RAW MATERIALS?|MATERIALS?|COILS?)\b/.test(query) ||
+    /\bMADE (FROM|OF|WITH)\b/.test(query);
+  if (products.length && whichMaterial && !/\b(INVENTORY|STOCK|ON HAND|HOW MUCH|HOW MANY)\b/.test(query)) {
+    const text = products.map(product => materials[product]
+      ? product + ' uses raw material ' + materials[product] + '.'
+      : 'Raw material data for ' + product + ' are unavailable.').join(' ');
+    return reply(products.every(product => materials[product]) ? 'answered' : 'unavailable', text, [], 'material-mapping');
   }
   if (raw) {
-    const selected = [...new Set([...rawCodes, ...rawAliases.filter(([pattern]) => pattern.test(query)).map(([,code]) => code),
+    const selected = [...new Set([...rawCodes, ...aliasCodes,
       ...products.map(product => materials[product]).filter(Boolean)])];
     if (!selected.length && products.length) return reply('unavailable', 'Raw material data for the requested product are unavailable.');
-    const codes = selected.length ? selected : Object.keys(state.raw);
-    const upcoming = /\b(ARRIV\w*|DELIVER\w*|RECEIPTS?|INCOMING|COMING|REPLENISH\w*)\b/.test(query);
+    const upcoming = deliveries;
+    let codes = selected.length ? selected : Object.keys(state.raw);
+    if (upcoming && !selected.length) {
+      const nextArrival = code => rawArrivals.filter(entry => entry.material === code && entry.date > today)
+        .map(entry => entry.date).sort()[0];
+      codes = codes.filter(nextArrival).sort((a, b) => nextArrival(a).localeCompare(nextArrival(b)));
+      if (!codes.length) return reply('answered', 'No further raw material deliveries are scheduled for this episode.', [], 'raw-inventory');
+    }
+    const coilNote = /\bHOW MANY\b/.test(query) && /\bCOILS?\b/.test(query) ? 'Raw material inventory is tracked in feet. ' : '';
     const text = codes.map(code => {
-      const receipts = rawArrivals.filter(entry => entry.material === code && entry.date > dates[state.day]);
-      const expected = receipts.map(entry => feet(entry.quantityFt) + ' expected on ' + dateLabel.format(new Date(entry.date)) + '.').join(' ');
+      const receipts = rawArrivals.filter(entry => entry.material === code && entry.date > today);
+      const expected = receipts.map(entry => feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) + '.').join(' ');
       if (upcoming) return code + ': ' + (expected || 'No further deliveries are scheduled for this episode.');
       const quantity = state.raw[code];
       if (quantity === undefined) return code + ': current raw material inventory is unavailable.';
       return code + ' raw material inventory: ' + feet(quantity) + '.' + (!quantity && expected ? ' ' + expected : '');
     }).join(' ');
-    return reply(!upcoming && codes.some(code => !Object.hasOwn(state.raw, code)) ? 'unavailable' : 'answered', text, [], 'raw-inventory');
+    return reply(!upcoming && codes.some(code => !Object.hasOwn(state.raw, code)) ? 'unavailable' : 'answered', coilNote + text, [], 'raw-inventory');
   }
-  if (/\b(PRODUCTION RATE|LEAD TIME|DELIVERY|SHIPMENT|CAPACITY)\b/.test(query)) {
+  // Production rate, or how long a quantity, product or order takes to run (changeover excluded).
+  const rateWords = /\b(PRODUCTION RATES?|RUN RATES?|RATES?|HOW FAST|SPEED|PER HOUR|FT\/H)\b/.test(query);
+  const durationWords = /\b(HOW LONG|HOURS?|HOW MUCH TIME|TIME)\b/.test(query) && /\b(MAKE|PRODUCE|PRODUCTION|RUN|TAKES?|NEED)\b/.test(query);
+  if ((rateWords || durationWords || previousTopic === 'production-rate') && (products.length || orders.length || rateWords)) {
+    const runs = [];
+    for (const id of orders) {
+      const order = visibleOrders.find(entry => entry.id === id);
+      if (!order) return reply('unavailable', id + ' is unavailable today.');
+      runs.push({product: order.product, quantity: order.quantity, label: order.id});
+    }
+    // A quantity such as "10000", "10,000 ft" or "10k" outside product and order codes.
+    const amount = otherText.match(/\b(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(K\b)?/);
+    const quantity = amount ? parseFloat(amount[1].replace(/,/g, '')) * (amount[2] ? 1000 : 1) : null;
+    for (const product of products) {
+      if (!runs.some(run => run.product === product)) runs.push({product, quantity});
+    }
+    if (!runs.length) return reply('clarification', 'Which product would you like to check? Production rates differ by product.', [], 'production-rate');
+    const text = runs.map(({product, quantity, label}) => {
+      const rate = rates[product];
+      if (!rate) return 'The production rate for ' + product + ' is unavailable.';
+      const rateText = product + ' production rate: ' + format.format(rate) + ' ft/h.';
+      if (!quantity) return rateText;
+      return (label ? label + ': ' : '') + feet(quantity) + ' of ' + product + ' takes ' +
+        formatDuration(quantity / rate * 60) + ' of production time (' + format.format(rate) + ' ft/h), not including changeover.';
+    }).join(' ');
+    return reply(runs.every(run => rates[run.product]) ? 'answered' : 'unavailable', text, [], 'production-rate');
+  }
+  // Daily production time is shown on screen.
+  if (!products.length && !orders.length &&
+    /\b(HOURS?|PRODUCTION TIME|AVAILABLE TIME|TIME AVAILABLE|TIME LEFT|SHIFT)\b/.test(query)) {
+    return reply('answered', 'Available daily production time: ' + dailyHours + ' h. Changeover time counts toward this limit.', [], 'production-time');
+  }
+  // Lead time and capacity are not offered.
+  if (/\b(LEAD TIME|DELIVERY|SHIPMENT|CAPACITY)\b/.test(query) ||
+    (products.length && /\b(HOW LONG|HOURS?)\b/.test(query))) {
     return reply('unsupported', 'I don’t have information on that request yet.');
   }
   const inventoryFollowUp = previousTopic === 'finished-goods-inventory';
-  if (orders.length && (stock || finished)) {
+  const canFill = /\b(MAKE|PRODUCE|FULFIL\w*|COVER\w*|READY|PREPARE\w*|FILL|COMPLETE)\b/.test(query);
+  // "How many days late is CO002?" asks about timing, not stock.
+  const timingOnly = /\b(LATE|OVERDUE|PAST DUE|DUE)\b/.test(query) && !/\b(STOCK|INVENTORY|ENOUGH|ON HAND)\b/.test(query);
+  if (orders.length && (stock || finished || canFill) && !timingOnly) {
     if (orders.length > 1) return reply('clarification', 'Which customer order would you like to check first?');
-    const order = customerOrders.find(entry => entry.id === orders[0] && entry.arrival <= dates[state.day]);
+    const order = visibleOrders.find(entry => entry.id === orders[0]);
     if (!order) return reply('unavailable', 'That customer order is unavailable today.');
     if (Object.hasOwn(state.preparedOrders, order.id)) return reply('answered', order.id + ' has already been prepared.');
     if (products.length && (products.length > 1 || products[0] !== order.product)) {
@@ -684,10 +862,64 @@ function answerInformationRequest(question, state, previousRequest) {
     }
     const quantity = state.finished[order.product];
     const shortage = order.quantity - quantity;
+    const material = materials[order.product];
     return reply('answered', order.id + ' requires ' + feet(order.quantity) + ' of ' + order.product +
       '. Current stock is ' + feet(quantity) + '. ' +
-      (shortage > 0 ? 'Current stock is ' + feet(shortage) + ' short of the order quantity.' :
+      (shortage > 0 ? 'Current stock is ' + feet(shortage) + ' short of the order quantity.' +
+        // "Can I make CO005?" also reports the raw material the shortfall would draw on.
+        (canFill && Object.hasOwn(state.raw, material) ? ' ' + material + ' raw material inventory: ' + feet(state.raw[material]) + '.' : '') :
         'Current stock covers the order quantity.'));
+  }
+  // "CO001" or "When is CO003 due?": the order's details as shown in Customer Orders.
+  if (orders.length) {
+    const text = orders.map(id => {
+      const order = visibleOrders.find(entry => entry.id === id);
+      return order ? order.id + ': ' + feet(order.quantity) + ' of ' + order.product + ' (raw material ' +
+        materials[order.product] + '), production due ' + longDate(order.due) + '. ' + lateness(order)
+        : id + ' is unavailable today.';
+    }).join(' ');
+    return reply(orders.every(id => visibleOrders.some(order => order.id === id)) ? 'answered' : 'unavailable', text, [], 'customer-orders');
+  }
+  // "Which orders are due tomorrow?" or "What orders do I have?"
+  if (orderWords) {
+    let list = visibleOrders;
+    let label = 'Customer orders';
+    if (/\bTOMORROW\b/.test(query)) {
+      const tomorrow = addDays(today, 1);
+      list = list.filter(order => order.due === tomorrow);
+      label = 'Customer orders due tomorrow (' + longDate(tomorrow) + ')';
+    } else if (/\bTODAY\b/.test(query) && /\bDUE\b/.test(query)) {
+      list = list.filter(order => order.due === today);
+      label = 'Customer orders due today (' + longDate(today) + ')';
+    } else if (/\b(OVERDUE|LATE|PAST DUE)\b/.test(query)) {
+      list = list.filter(order => order.due < today && orderStatus(order) === 'Open');
+      label = 'Open customer orders past their production due date';
+    }
+    if (/\b(OPEN|REMAINING|OUTSTANDING|UNPREPARED|NOT PREPARED|LEFT)\b/.test(query)) {
+      list = list.filter(order => orderStatus(order) === 'Open');
+      label = 'Open ' + label.charAt(0).toLowerCase() + label.slice(1);
+    } else if (/\bPREPARED\b/.test(query)) {
+      list = list.filter(order => orderStatus(order) === 'Prepared');
+      label = 'Prepared ' + label.charAt(0).toLowerCase() + label.slice(1);
+    }
+    if (products.length) {
+      list = list.filter(order => products.includes(order.product));
+      label += ' for ' + products.join(', ');
+    } else if (rawCodes.length || aliasCodes.length) {
+      const codes = [...rawCodes, ...aliasCodes];
+      list = list.filter(order => codes.includes(materials[order.product]));
+      label += ' using ' + codes.join(', ');
+    }
+    const listStatus = order => {
+      const overdue = daysBetween(order.due, today);
+      return orderStatus(order) === 'Open' && overdue > 0 ? 'Open, overdue by ' + plural(overdue) : orderStatus(order);
+    };
+    const prefix = stock && products.length ? products.filter(product => Object.hasOwn(state.finished, product))
+      .map(product => product + ' finished goods inventory: ' + feet(state.finished[product]) + '. ').join('') : '';
+    const text = list.length ? label + ': ' + list.map(order => order.id + ' — ' + order.product + ', ' +
+      feet(order.quantity) + ', due ' + shortDate.format(new Date(order.due)) + ' (' + listStatus(order) + ')').join('; ') + '.'
+      : label + ': none.';
+    return reply('answered', prefix + text, [], 'customer-orders');
   }
   if (products.length && (stock || finished || inventoryFollowUp || query.trim() === products[0])) {
     const text = products.map(product => Object.hasOwn(state.finished, product)
