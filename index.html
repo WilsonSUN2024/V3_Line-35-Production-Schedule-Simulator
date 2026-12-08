@@ -299,8 +299,10 @@ const customerOrders = [
     "due": "2022-07-18"
   }
 ];
-const openingRaw = {"5.210S422": 18000, "5.210GA20": 145000, "5.210AL40": 0};
+// No stainless (5.210S422) or aluminum (5.210AL40) coil at the start: CO001 and CO005 depend on Wednesday's deliveries.
+const openingRaw = {"5.210S422": 0, "5.210GA20": 145000, "5.210AL40": 0};
 const rawArrivals = [
+  {date:'2022-07-13', material:'5.210S422', quantityFt:20000},
   {date:'2022-07-13', material:'5.210AL40', quantityFt:24300},
   {date:'2022-07-14', material:'5.210GA20', quantityFt:47000},
 ];
@@ -312,7 +314,8 @@ const productFinancials = {
   D3515GA: {cost:'0.5914', price:'3.64'},
   D3510GA: {cost:'0.6017', price:'3.66'},
 };
-const openingFinished = {"D3510S4": 2500, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 300, "D3515GA": 5500, "D3510GA": 10000};
+// D3510S4 and D3550AL10 start at 0 so that CO001 and CO005 depend on the stainless and aluminum coil arriving Wednesday.
+const openingFinished = {"D3510S4": 0, "D3550GA10": 3000, "D3575GA10": 4000, "D3550AL10": 0, "D3515GA": 5500, "D3510GA": 10000};
 const changeoverMinutes = {
   D3510S4: {D3510S4:0, D3550GA10:140, D3575GA10:140, D3515GA:120, D3510GA:120, D3550AL10:140},
   D3550GA10: {D3510S4:140, D3550GA10:0, D3575GA10:0, D3515GA:20, D3510GA:20, D3550AL10:120},
@@ -1240,7 +1243,10 @@ function answerInformationRequest(question, state, previousRequest) {
       '. Current stock is ' + feet(quantity) + '. ' +
       (shortage > 0 ? 'Current stock is ' + feet(shortage) + ' short of the order quantity.' +
         // "Can I make CO005?" also reports the raw material the shortfall would draw on.
-        (canFill && Object.hasOwn(state.raw, material) ? ' ' + material + ' raw material inventory: ' + feet(state.raw[material]) + '.' : '') :
+        (canFill && Object.hasOwn(state.raw, material) ? ' ' + material + ' raw material inventory: ' + feet(state.raw[material]) + '.' +
+          // As in raw material answers, an empty stock also reports the expected deliveries.
+          (state.raw[material] ? '' : rawArrivals.filter(entry => entry.material === material && entry.date > today)
+            .map(entry => ' ' + feet(entry.quantityFt) + ' expected on ' + longDate(entry.date) + '.').join('')) : '') :
         'Current stock covers the order quantity.'));
   }
   // "CO001" or "When is CO003 due?": the order's details as shown in Customer Orders.
